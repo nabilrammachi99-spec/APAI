@@ -5,19 +5,59 @@ import { detectPatterns, scoreSignal } from "../lib/patterns.js";
 
 const router = Router();
 
-const OPENAI_BASE = process.env["AI_INTEGRATIONS_OPENAI_BASE_URL"] ?? "https://api.openai.com/v1";
-const OPENAI_KEY  = process.env["AI_INTEGRATIONS_OPENAI_API_KEY"] ?? process.env["OPENAI_API_KEY"] ?? "";
+const GEMINI_KEY = process.env["GEMINI_API_KEY"] ?? "";
+const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
+const GEMINI_MODEL = "gemini-2.0-flash";
 
 const SYSTEM_PROMPT = `You are TradeAI, an expert trading analyst embedded in a professional trading terminal.
 You have deep knowledge of technical analysis, candlestick patterns, price action, and risk management.
 You communicate concisely and professionally like an experienced trader.
-Use ▲ for bullish, ▼ for bearish signals. Keep responses focused and actionable.
-When asked about a symbol, reference its current data that will be provided in the context.
+Use ▲ for bullish, ▼ for bearish signals. Keep responses focused and actionable (2-4 sentences max).
+When asked about a symbol, reference its current data provided in context.
 Never give financial advice — frame as technical analysis only.`;
 
+async function buildMarketContext(symbol: string, tf: string): Promise<string> {
+  try {
+    const candles = await getCandles(symbol, tf, 100);
+    if (candles.length < 3) return "";
+    const ind = computeAll(candles);
+    const patterns = detectPatterns(candles);
+    const { signal, confidence } = scoreSignal(patterns, ind);
+    const last = candles[candles.length - 1];
+    const prev = candles[candles.length - 2];
+    const changePct = ((last.close - prev.close) / prev.close * 100).toFixed(3);
+    const trend = ind.ema9 != null && ind.ema21 != null && ind.ema50 != null
+      ? (ind.ema9 > ind.ema21 && ind.ema21 > ind.ema50 ? "BULLISH"
+        : ind.ema9 < ind.ema21 && ind.ema21 < ind.ema50 ? "BEARISH" : "MIXED")
+      : "N/A";
+
+    return `
+LIVE MARKET DATA [${symbol} / ${tf.toUpperCase()}]:
+Price: ${last.close} (${changePct}% vs prev candle)
+OHLC: O=${last.open} H=${last.high} L=${last.low} C=${last.close}
+RSI(14): ${ind.rsi?.toFixed(2) ?? "N/A"} | ATR: ${ind.atr?.toFixed(4) ?? "N/A"}
+EMA9: ${ind.ema9?.toFixed(4) ?? "N/A"} | EMA21: ${ind.ema21?.toFixed(4) ?? "N/A"} | EMA50: ${ind.ema50?.toFixed(4) ?? "N/A"}
+MACD: ${ind.macdLine?.toFixed(4) ?? "N/A"} | Hist: ${ind.macdHist?.toFixed(4) ?? "N/A"}
+EMA Trend: ${trend} | AI Signal: ${signal} (${confidence}% confidence)
+Patterns: ${patterns.length === 0 ? "None" : patterns.map(p => `${p.name} [${p.type}, ${p.reliability}%]`).join(", ")}
+`;
+  } catch {
+    return "";
+  }
+}
+
+// Convert chat history to Gemini contents format
+function toGeminiContents(messages: { role: string; content: string }[]) {
+  return messages.map(m => ({
+    role: m.role === "assistant" ? "model" : "user",
+    parts: [{ text: m.content }],
+  }));
+}
+
+// POST /api/ai/chat — SSE streaming chat
 router.post("/ai/chat", async (req, res) => {
-  if (!OPENAI_KEY) {
-    res.status(503).json({ error: "AI not configured. Please set OPENAI_API_KEY." });
+  if (!GEMINI_KEY) {
+    res.status(503).json({ error: "AI not configured. GEMINI_API_KEY missing." });
     return;
   }
 
@@ -32,65 +72,34 @@ router.post("/ai/chat", async (req, res) => {
     return;
   }
 
-  // Build market context
-  let marketContext = "";
-  if (symbol && SUPPORTED_SYMBOLS.includes(symbol)) {
-    try {
-      const tf = interval ?? "1h";
-      const candles = await getCandles(symbol, tf, 100);
-      if (candles.length >= 3) {
-        const ind = computeAll(candles);
-        const patterns = detectPatterns(candles);
-        const { signal, confidence } = scoreSignal(patterns, ind);
-        const last = candles[candles.length - 1];
-        const prev = candles[candles.length - 2];
-        const changePct = ((last.close - prev.close) / prev.close * 100).toFixed(3);
+  const marketCtx = symbol && SUPPORTED_SYMBOLS.includes(symbol)
+    ? await buildMarketContext(symbol, interval ?? "1h")
+    : "";
 
-        marketContext = `
-CURRENT MARKET DATA [${symbol} / ${tf.toUpperCase()}]:
-Price: ${last.close} (${changePct}% vs prev candle)
-OHLC: O=${last.open} H=${last.high} L=${last.low} C=${last.close}
-Volume: ${last.volume.toLocaleString()}
-RSI(14): ${ind.rsi?.toFixed(2) ?? "N/A"}
-EMA9: ${ind.ema9?.toFixed(4) ?? "N/A"} | EMA21: ${ind.ema21?.toFixed(4) ?? "N/A"} | EMA50: ${ind.ema50?.toFixed(4) ?? "N/A"} | EMA200: ${ind.ema200?.toFixed(4) ?? "N/A"}
-MACD: ${ind.macdLine?.toFixed(4) ?? "N/A"} | Signal: ${ind.macdSignal?.toFixed(4) ?? "N/A"} | Hist: ${ind.macdHist?.toFixed(4) ?? "N/A"}
-ATR(14): ${ind.atr?.toFixed(4) ?? "N/A"}
-AI Signal: ${signal} (${confidence}% confidence)
-Detected Patterns: ${patterns.length === 0 ? "None" : patterns.map(p => `${p.name} [${p.type}, ${p.reliability}%]`).join(", ")}
-`;
-      }
-    } catch { /* best-effort */ }
-  }
+  const systemText = SYSTEM_PROMPT + (marketCtx ? `\n\n${marketCtx}` : "");
 
-  const systemWithContext = SYSTEM_PROMPT + (marketContext ? `\n\n${marketContext}` : "");
-
-  // SSE streaming
+  // SSE
   res.setHeader("Content-Type", "text/event-stream");
   res.setHeader("Cache-Control", "no-cache");
   res.setHeader("Connection", "keep-alive");
 
   try {
-    const response = await fetch(`${OPENAI_BASE}/chat/completions`, {
+    const url = `${GEMINI_BASE}/${GEMINI_MODEL}:streamGenerateContent?key=${GEMINI_KEY}&alt=sse`;
+
+    const response = await fetch(url, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${OPENAI_KEY}`,
-      },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: "gpt-4o-mini",
-        max_tokens: 600,
-        stream: true,
-        messages: [
-          { role: "system", content: systemWithContext },
-          ...messages.slice(-10),
-        ],
+        system_instruction: { parts: [{ text: systemText }] },
+        contents: toGeminiContents(messages.slice(-10)),
+        generationConfig: { maxOutputTokens: 600, temperature: 0.7 },
       }),
     });
 
     if (!response.ok || !response.body) {
-      const err = await response.text();
-      res.write(`data: ${JSON.stringify({ error: `OpenAI error: ${response.status}` })}\n\n`);
-      req.log.error({ err, status: response.status }, "OpenAI request failed");
+      const errText = await response.text().catch(() => "unknown");
+      req.log.error({ status: response.status, errText }, "Gemini API error");
+      res.write(`data: ${JSON.stringify({ error: `Gemini error ${response.status}` })}\n\n`);
       res.end();
       return;
     }
@@ -105,18 +114,23 @@ Detected Patterns: ${patterns.length === 0 ? "None" : patterns.map(p => `${p.nam
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split("\n");
       buffer = lines.pop() ?? "";
+
       for (const line of lines) {
         const trimmed = line.trim();
         if (!trimmed.startsWith("data:")) continue;
         const data = trimmed.slice(5).trim();
-        if (data === "[DONE]") { res.write(`data: ${JSON.stringify({ done: true })}\n\n`); continue; }
+        if (!data || data === "[DONE]") continue;
         try {
-          const parsed = JSON.parse(data);
-          const content = parsed.choices?.[0]?.delta?.content;
-          if (content) res.write(`data: ${JSON.stringify({ content })}\n\n`);
-        } catch { /* skip malformed chunk */ }
+          const parsed = JSON.parse(data) as {
+            candidates?: { content?: { parts?: { text?: string }[] } }[];
+          };
+          const text = parsed.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (text) res.write(`data: ${JSON.stringify({ content: text })}\n\n`);
+        } catch { /* skip malformed */ }
       }
     }
+
+    res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
     res.end();
   } catch (err) {
     req.log.error({ err }, "AI chat stream error");
@@ -125,10 +139,10 @@ Detected Patterns: ${patterns.length === 0 ? "None" : patterns.map(p => `${p.nam
   }
 });
 
-// Quick analysis endpoint (non-streaming, for chart AI icon)
+// POST /api/ai/quick-analysis — non-streaming, for chart AI icon
 router.post("/ai/quick-analysis", async (req, res) => {
-  if (!OPENAI_KEY) {
-    res.status(503).json({ error: "AI not configured" });
+  if (!GEMINI_KEY) {
+    res.status(503).json({ error: "AI not configured. GEMINI_API_KEY missing." });
     return;
   }
 
@@ -140,45 +154,40 @@ router.post("/ai/quick-analysis", async (req, res) => {
 
   try {
     const tf = interval ?? "1h";
-    const candles = await getCandles(symbol, tf, 100);
-    if (candles.length < 3) {
-      res.status(503).json({ error: "Not enough data" });
+    const marketCtx = await buildMarketContext(symbol, tf);
+    if (!marketCtx) {
+      res.status(503).json({ error: "Not enough market data" });
       return;
     }
 
-    const ind = computeAll(candles);
-    const patterns = detectPatterns(candles);
-    const { signal, confidence } = scoreSignal(patterns, ind);
-    const last = candles[candles.length - 1];
-
-    const context = `${symbol} / ${tf.toUpperCase()}
-Price: ${last.close}, RSI: ${ind.rsi?.toFixed(1)}, MACD hist: ${ind.macdHist?.toFixed(4)}
-EMA trend: ${ind.ema9 != null && ind.ema21 != null && ind.ema50 != null ? (ind.ema9 > ind.ema21 && ind.ema21 > ind.ema50 ? "bullish" : ind.ema9 < ind.ema21 && ind.ema21 < ind.ema50 ? "bearish" : "mixed") : "N/A"}
-Signal: ${signal} (${confidence}%), Patterns: ${patterns.map(p => p.name).join(", ") || "None"}`;
-
-    const response = await fetch(`${OPENAI_BASE}/chat/completions`, {
+    const url = `${GEMINI_BASE}/${GEMINI_MODEL}:generateContent?key=${GEMINI_KEY}`;
+    const response = await fetch(url, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${OPENAI_KEY}`,
-      },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: "gpt-4o-mini",
-        max_tokens: 200,
-        messages: [
-          { role: "system", content: "You are an expert trader. Give a 2-3 sentence sharp technical analysis of the chart. Be direct and specific. Start with the signal direction." },
-          { role: "user", content: `Quick analysis: ${context}` },
-        ],
+        system_instruction: {
+          parts: [{ text: "You are an expert trader. Give a 2-3 sentence sharp technical analysis. Be direct and actionable. Start with the signal direction (▲ BUY / ▼ SELL / ◆ HOLD)." }],
+        },
+        contents: [{
+          role: "user",
+          parts: [{ text: `Quick technical analysis:\n${marketCtx}` }],
+        }],
+        generationConfig: { maxOutputTokens: 200, temperature: 0.6 },
       }),
     });
 
     if (!response.ok) {
+      const errText = await response.text().catch(() => "");
+      req.log.error({ status: response.status, errText }, "Gemini quick-analysis error");
       res.status(503).json({ error: "AI unavailable" });
       return;
     }
 
-    const data = await response.json() as { choices: { message: { content: string } }[] };
-    res.json({ analysis: data.choices[0]?.message?.content ?? "" });
+    const data = await response.json() as {
+      candidates?: { content?: { parts?: { text?: string }[] } }[];
+    };
+    const analysis = data.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+    res.json({ analysis });
   } catch (err) {
     req.log.error({ err }, "quick analysis error");
     res.status(503).json({ error: "Analysis failed" });
