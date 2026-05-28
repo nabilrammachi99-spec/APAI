@@ -1,404 +1,406 @@
 import { useEffect, useRef, useState, useCallback } from "react";
+import CandleChart from "./CandleChart";
 
-type Flash = "up" | "down" | null;
+// ─── Types ────────────────────────────────────────────────────────────────────
+interface Candle { time: number; open: number; high: number; low: number; close: number; volume: number; }
+interface PatternResult { name: string; type: "bullish" | "bearish" | "neutral"; reliability: number; description: string; }
+interface IndicatorValues { rsi: number | null; ema9: number | null; ema21: number | null; ema50: number | null; ema200: number | null; macdLine: number | null; macdSignal: number | null; macdHist: number | null; atr: number | null; }
+interface Analysis { symbol: string; interval: string; patterns: PatternResult[]; indicators: IndicatorValues; signal: "BUY" | "SELL" | "HOLD"; confidence: number; takeProfit: number[]; stopLoss: number; entryPrice: number; }
 type Category = "crypto" | "forex" | "metals";
+type Flash = "up" | "down" | null;
+interface Instrument { symbol: string; display: string; category: Category; price: number | null; changePct: number | null; flash: Flash; }
 
-interface Instrument {
-  symbol: string;
-  displayName: string;
-  category: Category;
-  price: number | null;
-  prevPrice: number | null;
-  openPrice: number | null;
-  bid: number | null;
-  changePct: number | null;
-  lastUpdate: Date | null;
-  flash: Flash;
-  connected: boolean;
-}
-
-const INSTRUMENTS: Pick<Instrument, "symbol" | "displayName" | "category">[] = [
-  { symbol: "XAUUSD", displayName: "XAU/USD", category: "metals" },
-  { symbol: "XAGUSD", displayName: "XAG/USD", category: "metals" },
-  { symbol: "BTCUSD", displayName: "BTC/USD", category: "crypto" },
-  { symbol: "ETHUSD", displayName: "ETH/USD", category: "crypto" },
-  { symbol: "EURUSD", displayName: "EUR/USD", category: "forex" },
-  { symbol: "GBPUSD", displayName: "GBP/USD", category: "forex" },
-  { symbol: "USDJPY", displayName: "USD/JPY", category: "forex" },
-  { symbol: "USDCAD", displayName: "USD/CAD", category: "forex" },
+// ─── Constants ────────────────────────────────────────────────────────────────
+const SYMBOLS: Pick<Instrument, "symbol" | "display" | "category">[] = [
+  { symbol: "XAUUSD", display: "XAU/USD", category: "metals" },
+  { symbol: "XAGUSD", display: "XAG/USD", category: "metals" },
+  { symbol: "BTCUSD", display: "BTC/USD", category: "crypto" },
+  { symbol: "ETHUSD", display: "ETH/USD", category: "crypto" },
+  { symbol: "EURUSD", display: "EUR/USD", category: "forex"  },
+  { symbol: "GBPUSD", display: "GBP/USD", category: "forex"  },
+  { symbol: "USDJPY", display: "USD/JPY", category: "forex"  },
+  { symbol: "USDCAD", display: "USD/CAD", category: "forex"  },
 ];
 
-function getDecimals(symbol: string): number {
-  if (symbol === "USDJPY") return 3;
-  if (symbol === "BTCUSD") return 2;
-  if (symbol === "ETHUSD") return 2;
-  if (symbol === "XAUUSD") return 2;
-  if (symbol === "XAGUSD") return 3;
+const TIMEFRAMES = ["1m", "5m", "15m", "1h", "4h", "1d"] as const;
+type TF = typeof TIMEFRAMES[number];
+
+const CAT_COLOR: Record<Category, string> = { crypto: "#f59e0b", forex: "#38bdf8", metals: "#fbbf24" };
+const CAT_LABEL: Record<Category, string> = { crypto: "CRYPTO", forex: "FX", metals: "METAL" };
+
+function getDecimals(sym: string): number {
+  if (sym === "USDJPY") return 3;
+  if (sym === "BTCUSD") return 2;
+  if (sym === "ETHUSD") return 2;
+  if (sym === "XAUUSD") return 2;
+  if (sym === "XAGUSD") return 3;
   return 5;
 }
-
-function formatPrice(price: number | null, symbol: string): string {
-  if (price === null) return "—";
-  return price.toFixed(getDecimals(symbol));
+function fmt(p: number | null, sym: string): string {
+  return p === null ? "—" : p.toFixed(getDecimals(sym));
 }
-
-function formatChangePct(pct: number | null): string {
-  if (pct === null) return "—";
-  const sign = pct >= 0 ? "+" : "";
-  return `${sign}${pct.toFixed(2)}%`;
+function fmtPct(p: number | null): string {
+  if (p === null) return "—";
+  return `${p >= 0 ? "+" : ""}${p.toFixed(2)}%`;
 }
-
+function pollMs(selectedTf: TF): number {
+  return selectedTf === "1m" ? 8000 : selectedTf === "5m" ? 15000 : selectedTf === "15m" ? 30000 : selectedTf === "1h" ? 45000 : 60000;
+}
 function makeInitial(): Record<string, Instrument> {
-  const map: Record<string, Instrument> = {};
-  for (const inst of INSTRUMENTS) {
-    map[inst.symbol] = {
-      ...inst,
-      price: null,
-      prevPrice: null,
-      openPrice: null,
-      bid: null,
-      changePct: null,
-      lastUpdate: null,
-      flash: null,
-      connected: false,
-    };
-  }
-  return map;
+  const m: Record<string, Instrument> = {};
+  for (const s of SYMBOLS) m[s.symbol] = { ...s, price: null, changePct: null, flash: null };
+  return m;
 }
 
+// ─── App ─────────────────────────────────────────────────────────────────────
 export default function App() {
   const [instruments, setInstruments] = useState<Record<string, Instrument>>(makeInitial);
-  const [clock, setClock] = useState(() => new Date());
-  const [binanceConnected, setBinanceConnected] = useState(false);
-  const [forexFetched, setForexFetched] = useState(false);
+  const [selected,    setSelected]    = useState("BTCUSD");
+  const [activeTf,    setActiveTf]    = useState<TF>("1h");
+  const [candles,     setCandles]     = useState<Candle[]>([]);
+  const [analysis,    setAnalysis]    = useState<Analysis | null>(null);
+  const [loading,     setLoading]     = useState(false);
+  const [clock,       setClock]       = useState(() => new Date());
   const flashTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const candleAbort = useRef<AbortController | null>(null);
 
-  const triggerFlash = useCallback((symbol: string, dir: Flash) => {
-    if (flashTimers.current[symbol]) clearTimeout(flashTimers.current[symbol]);
-    setInstruments((prev) => ({
-      ...prev,
-      [symbol]: { ...prev[symbol], flash: dir },
-    }));
-    flashTimers.current[symbol] = setTimeout(() => {
-      setInstruments((prev) => ({
-        ...prev,
-        [symbol]: { ...prev[symbol], flash: null },
-      }));
-    }, 600);
+  // ── Clock ──────────────────────────────────────────────────────────────────
+  useEffect(() => {
+    const id = window.setInterval(() => setClock(new Date()), 1000);
+    return () => window.clearInterval(id);
   }, []);
 
-  const updatePrice = useCallback(
-    (symbol: string, newPrice: number, newBid?: number, changePct?: number, openPrice?: number) => {
-      setInstruments((prev) => {
-        const old = prev[symbol];
-        if (!old) return prev;
-        const dir: Flash =
-          old.price !== null && newPrice !== old.price
-            ? newPrice > old.price
-              ? "up"
-              : "down"
-            : null;
-        const computedChangePct =
-          changePct !== undefined
-            ? changePct
-            : old.openPrice !== null && old.openPrice !== 0
-            ? ((newPrice - old.openPrice) / old.openPrice) * 100
-            : old.changePct;
-
-        if (dir) {
-          setTimeout(() => triggerFlash(symbol, dir), 0);
-        }
-
-        return {
-          ...prev,
-          [symbol]: {
-            ...old,
-            prevPrice: old.price,
-            price: newPrice,
-            bid: newBid !== undefined ? newBid : old.bid,
-            openPrice: openPrice !== undefined ? openPrice : old.openPrice,
-            changePct: computedChangePct ?? old.changePct,
-            lastUpdate: new Date(),
-            connected: true,
-          },
-        };
-      });
-    },
-    [triggerFlash]
-  );
-
-  // Live clock
-  useEffect(() => {
-    const id = setInterval(() => setClock(new Date()), 1000);
-    return () => clearInterval(id);
+  // ── Flash helper ───────────────────────────────────────────────────────────
+  const triggerFlash = useCallback((sym: string, dir: Flash) => {
+    if (flashTimers.current[sym]) clearTimeout(flashTimers.current[sym]);
+    setInstruments(p => ({ ...p, [sym]: { ...p[sym], flash: dir } }));
+    flashTimers.current[sym] = setTimeout(() => {
+      setInstruments(p => ({ ...p, [sym]: { ...p[sym], flash: null } }));
+    }, 700);
   }, []);
 
-  // Binance: try WebSocket first, fall back to REST polling
-  useEffect(() => {
-    let ws: WebSocket | null = null;
-    let wsAlive = true;
-    let wsGotData = false;
-    let restInterval: ReturnType<typeof setInterval> | null = null;
-    let restAlive = true;
-    let wsReconnectTimer: ReturnType<typeof setTimeout>;
-
-    async function pollBinanceRest() {
-      if (!restAlive) return;
-      try {
-        const res = await fetch(
-          'https://api.binance.com/api/v3/ticker/24hr?symbols=["BTCUSDT","ETHUSDT"]'
-        );
-        if (!res.ok) throw new Error("fetch failed");
-        const tickers = await res.json() as Array<{
-          symbol: string; lastPrice: string; bidPrice: string;
-          priceChangePercent: string; openPrice: string;
-        }>;
-        for (const t of tickers) {
-          const sym = t.symbol === "BTCUSDT" ? "BTCUSD" : "ETHUSD";
-          const price = parseFloat(t.lastPrice);
-          const bid = parseFloat(t.bidPrice);
-          const pct = parseFloat(t.priceChangePercent);
-          const open = parseFloat(t.openPrice);
-          if (!isNaN(price) && restAlive) {
-            updatePrice(sym, price, bid, pct, open);
-            setBinanceConnected(true);
-          }
-        }
-      } catch (_) {
-        if (restAlive) setBinanceConnected(false);
-      }
-    }
-
-    function startRestFallback() {
-      if (restInterval) return;
-      pollBinanceRest();
-      restInterval = setInterval(pollBinanceRest, 2000);
-    }
-
-    function connectWs() {
-      if (!wsAlive) return;
-      try {
-        ws = new WebSocket(
-          "wss://stream.binance.com:9443/ws/btcusdt@ticker/ethusdt@ticker"
-        );
-
-        // If WS doesn't open within 4s, fall back to REST
-        const wsTimeout = setTimeout(() => {
-          if (!wsGotData) startRestFallback();
-        }, 4000);
-
-        ws.onopen = () => {
-          clearTimeout(wsTimeout);
-          if (!wsAlive) { ws?.close(); return; }
-        };
-
-        ws.onmessage = (ev) => {
-          if (!wsAlive) return;
-          wsGotData = true;
-          try {
-            const data = JSON.parse(ev.data as string);
-            const streamSymbol: string = data.s;
-            const symbol = streamSymbol === "BTCUSDT" ? "BTCUSD" : "ETHUSD";
-            const price = parseFloat(data.c);
-            const bid = parseFloat(data.b);
-            const pct = parseFloat(data.P);
-            const open = parseFloat(data.x);
-            if (!isNaN(price)) {
-              updatePrice(symbol, price, bid, pct, open);
-              setBinanceConnected(true);
-            }
-          } catch (_) {}
-        };
-
-        ws.onerror = () => {
-          clearTimeout(wsTimeout);
-          setBinanceConnected(false);
-          startRestFallback();
-        };
-
-        ws.onclose = () => {
-          clearTimeout(wsTimeout);
-          if (!wsGotData) startRestFallback();
-          setBinanceConnected(false);
-          if (wsAlive && wsGotData) {
-            wsReconnectTimer = setTimeout(connectWs, 3000);
-          }
-        };
-      } catch (_) {
-        startRestFallback();
-      }
-    }
-
-    connectWs();
-
-    return () => {
-      wsAlive = false;
-      restAlive = false;
-      clearTimeout(wsReconnectTimer);
-      if (restInterval) clearInterval(restInterval);
-      ws?.close();
-    };
-  }, [updatePrice]);
-
-  // Forex + Metals polling via free CDN currency API
+  // ── Live prices from backend proxy ─────────────────────────────────────────
   useEffect(() => {
     let alive = true;
-    let prevRates: Record<string, number> | null = null;
-
-    async function fetchRates() {
+    async function fetchPrices() {
       if (!alive) return;
       try {
-        // @fawazahmed0/currency-api is a free, CORS-enabled API hosted on jsDelivr CDN
-        const res = await fetch(
-          "https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json"
-        );
-        if (!res.ok) throw new Error("fetch failed");
-        const json = await res.json() as { usd: Record<string, number> };
-        const usd = json.usd;
-
-        // All rates are USD per X, so EURUSD = 1/usd.eur etc.
-        const pairs: [string, number, string][] = [
-          ["EURUSD", usd.eur ? 1 / usd.eur : 0, "eur"],
-          ["GBPUSD", usd.gbp ? 1 / usd.gbp : 0, "gbp"],
-          ["USDJPY", usd.jpy ?? 0, "jpy"],
-          ["USDCAD", usd.cad ?? 0, "cad"],
-          ["XAUUSD", usd.xau ? 1 / usd.xau : 0, "xau"],
-          ["XAGUSD", usd.xag ? 1 / usd.xag : 0, "xag"],
-        ];
-
-        for (const [symbol, price] of pairs) {
-          if (price > 0 && alive) {
-            const prevRate = prevRates?.[symbol] ?? null;
-            const openPrice = prevRate ?? price;
-            updatePrice(symbol, price, price * 0.9999, undefined, openPrice);
-          }
+        const res = await fetch("/api/prices");
+        if (!res.ok) return;
+        const data: Record<string, { price: number | null; changePct: number | null }> = await res.json();
+        for (const [sym, info] of Object.entries(data)) {
+          if (!info.price) continue;
+          setInstruments(prev => {
+            const old = prev[sym];
+            if (!old) return prev;
+            const dir: Flash = old.price !== null && info.price !== null && info.price !== old.price
+              ? info.price > old.price ? "up" : "down" : null;
+            if (dir) setTimeout(() => triggerFlash(sym, dir), 0);
+            return { ...prev, [sym]: { ...old, price: info.price, changePct: info.changePct ?? old.changePct } };
+          });
         }
+      } catch { /* silent */ }
+    }
+    fetchPrices();
+    const id = window.setInterval(fetchPrices, 12000);
+    return () => { alive = false; window.clearInterval(id); };
+  }, [triggerFlash]);
 
-        prevRates = Object.fromEntries(pairs.map(([s, p]) => [s, p]));
-        setForexFetched(true);
-      } catch (_) {
-        // silently retry
+  // ── Candle data ────────────────────────────────────────────────────────────
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setCandles([]);
+
+    async function fetchCandles() {
+      if (!alive) return;
+      if (candleAbort.current) candleAbort.current.abort();
+      const ctrl = new AbortController();
+      candleAbort.current = ctrl;
+      try {
+        const res = await fetch(`/api/candles/${selected}/${activeTf}?limit=300`, { signal: ctrl.signal });
+        if (!res.ok) throw new Error("fetch failed");
+        const data: Candle[] = await res.json();
+        if (alive) { setCandles(data); setLoading(false); }
+      } catch (e: unknown) {
+        if (e instanceof Error && e.name === "AbortError") return;
+        if (alive) setLoading(false);
       }
     }
 
-    fetchRates();
-    const id = setInterval(fetchRates, 15000); // poll every 15s
-    return () => {
-      alive = false;
-      clearInterval(id);
-    };
-  }, [updatePrice]);
+    fetchCandles();
+    const id = window.setInterval(fetchCandles, pollMs(activeTf));
+    return () => { alive = false; window.clearInterval(id); if (candleAbort.current) candleAbort.current.abort(); };
+  }, [selected, activeTf]);
 
-  const formatTime = (d: Date) =>
-    d.toLocaleTimeString("en-US", { hour12: false });
+  // ── Analysis ───────────────────────────────────────────────────────────────
+  useEffect(() => {
+    let alive = true;
+    async function fetchAnalysis() {
+      if (!alive) return;
+      try {
+        const res = await fetch(`/api/analysis/${selected}?interval=${activeTf}`);
+        if (!res.ok) return;
+        const data: Analysis = await res.json();
+        if (alive) setAnalysis(data);
+      } catch { /* silent */ }
+    }
+    setAnalysis(null);
+    fetchAnalysis();
+    const id = window.setInterval(fetchAnalysis, 30000);
+    return () => { alive = false; window.clearInterval(id); };
+  }, [selected, activeTf]);
 
-  const anyConnected = binanceConnected || forexFetched;
-
-  const categoryLabel: Record<Category, string> = {
-    crypto: "CRYPTO",
-    forex: "FX",
-    metals: "METAL",
-  };
-  const categoryColor: Record<Category, string> = {
-    crypto: "#f59e0b",
-    forex: "#38bdf8",
-    metals: "#fbbf24",
-  };
+  // ─────────────────────────────────────────────────────────────────────────
+  const sig      = analysis?.signal ?? "HOLD";
+  const sigColor = sig === "BUY" ? "#00e676" : sig === "SELL" ? "#f44336" : "#64748b";
+  const conf     = analysis?.confidence ?? 0;
+  const selInst  = SYMBOLS.find(s => s.symbol === selected)!;
+  const ind      = analysis?.indicators;
+  const selRow   = instruments[selected];
 
   return (
     <div className="terminal-root">
-      {/* Header */}
-      <header className="terminal-header">
-        <div className="header-left">
-          <span className="header-title">MARKET WATCH</span>
-          <span className="header-subtitle">LIVE PRICE TERMINAL</span>
-        </div>
-        <div className="header-center">
-          <span className="clock">{formatTime(clock)}</span>
-        </div>
-        <div className="header-right">
-          <div className={`live-badge ${anyConnected ? "live" : "disconnected"}`}>
-            <span className="live-dot" />
-            {anyConnected ? "LIVE" : "CONNECTING"}
+      {/* ── Header ──────────────────────────────────────────────────────── */}
+      <header className="t-header">
+        <div className="t-header-left">
+          <span className="t-logo">⬡</span>
+          <div>
+            <div className="t-title">TRADING TERMINAL</div>
+            <div className="t-subtitle">REAL-TIME ANALYSIS · AI SIGNALS · PATTERN DETECTION</div>
           </div>
+        </div>
+        <div className="t-clock">{clock.toLocaleTimeString("en-US", { hour12: false })} UTC</div>
+        <div className="t-live-badge">
+          <span className="t-live-dot" /> LIVE
         </div>
       </header>
 
-      {/* Table */}
-      <div className="ticker-table-wrapper">
-        <table className="ticker-table">
-          <thead>
-            <tr>
-              <th className="col-instrument">INSTRUMENT</th>
-              <th className="col-type">TYPE</th>
-              <th className="col-bid">BID</th>
-              <th className="col-price">LAST PRICE</th>
-              <th className="col-change">CHANGE %</th>
-              <th className="col-time">UPDATED</th>
-            </tr>
-          </thead>
-          <tbody>
-            {INSTRUMENTS.map((inst) => {
-              const row = instruments[inst.symbol];
-              const flash = row.flash;
-              const changePct = row.changePct;
-              const isPositive = (changePct ?? 0) >= 0;
+      {/* ── Body ────────────────────────────────────────────────────────── */}
+      <div className="t-body">
 
-              return (
-                <tr
-                  key={inst.symbol}
-                  className={`ticker-row ${flash === "up" ? "flash-up" : flash === "down" ? "flash-down" : ""}`}
+        {/* ── Watchlist ─────────────────────────────────────────────────── */}
+        <aside className="t-watchlist">
+          <div className="t-section-label">MARKET WATCH</div>
+          {SYMBOLS.map(s => {
+            const row = instruments[s.symbol];
+            const isActive = s.symbol === selected;
+            const up = (row.changePct ?? 0) >= 0;
+            return (
+              <div
+                key={s.symbol}
+                className={`wl-row ${isActive ? "wl-active" : ""} ${row.flash === "up" ? "flash-up" : row.flash === "down" ? "flash-down" : ""}`}
+                onClick={() => setSelected(s.symbol)}
+              >
+                <div className="wl-left">
+                  <span className="wl-symbol">{s.display}</span>
+                  <span className="wl-cat" style={{ color: CAT_COLOR[s.category] }}>{CAT_LABEL[s.category]}</span>
+                </div>
+                <div className="wl-right">
+                  <span className={`wl-price ${row.flash === "up" ? "price-up" : row.flash === "down" ? "price-down" : ""}`}>
+                    {fmt(row.price, s.symbol)}
+                  </span>
+                  {row.changePct !== null && (
+                    <span className={`wl-pct ${up ? "pct-up" : "pct-down"}`}>{fmtPct(row.changePct)}</span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </aside>
+
+        {/* ── Chart Area ────────────────────────────────────────────────── */}
+        <main className="t-chart-area">
+          {/* Chart header */}
+          <div className="t-chart-header">
+            <div className="t-chart-symbol-info">
+              <span className="t-chart-sym">{selInst.display}</span>
+              <span className="t-chart-cat" style={{ color: CAT_COLOR[selInst.category] }}>{CAT_LABEL[selInst.category]}</span>
+              <span className="t-chart-price">{fmt(selRow?.price ?? null, selected)}</span>
+              {selRow?.changePct !== null && selRow?.changePct !== undefined && (
+                <span className={`t-chart-change ${selRow.changePct >= 0 ? "pct-up" : "pct-down"}`}>
+                  {fmtPct(selRow.changePct)}
+                </span>
+              )}
+            </div>
+            <div className="t-tf-bar">
+              {TIMEFRAMES.map(frame => (
+                <button
+                  key={frame}
+                  className={`t-tf-btn ${frame === activeTf ? "active" : ""}`}
+                  onClick={() => setActiveTf(frame)}
                 >
-                  <td className="col-instrument">
-                    <span className="symbol">{inst.displayName}</span>
-                  </td>
-                  <td className="col-type">
-                    <span
-                      className="type-badge"
-                      style={{ color: categoryColor[inst.category] }}
-                    >
-                      {categoryLabel[inst.category]}
-                    </span>
-                  </td>
-                  <td className="col-bid">
-                    <span className={`price-cell ${flash === "up" ? "price-up" : flash === "down" ? "price-down" : ""}`}>
-                      {formatPrice(row.bid, inst.symbol)}
-                    </span>
-                  </td>
-                  <td className="col-price">
-                    <span className={`price-cell price-main ${flash === "up" ? "price-up" : flash === "down" ? "price-down" : ""}`}>
-                      {formatPrice(row.price, inst.symbol)}
-                    </span>
-                  </td>
-                  <td className="col-change">
-                    {changePct !== null ? (
-                      <span className={`change-badge ${isPositive ? "change-up" : "change-down"}`}>
-                        {isPositive ? "▲" : "▼"} {formatChangePct(changePct)}
-                      </span>
-                    ) : (
-                      <span className="change-loading">—</span>
-                    )}
-                  </td>
-                  <td className="col-time">
-                    <span className="update-time">
-                      {row.lastUpdate ? row.lastUpdate.toLocaleTimeString("en-US", { hour12: false }) : "—"}
-                    </span>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+                  {frame.toUpperCase()}
+                </button>
+              ))}
+            </div>
+          </div>
 
-      {/* Footer */}
-      <footer className="terminal-footer">
-        <span>Crypto: Binance WebSocket (real-time)</span>
-        <span className="footer-sep">·</span>
-        <span>Forex/Metals: jsDelivr Currency API (15s refresh)</span>
-        <span className="footer-sep">·</span>
-        <span>UTC {new Date().getTimezoneOffset() === 0 ? "" : `offset ${-new Date().getTimezoneOffset() / 60}h`}</span>
-      </footer>
+          {/* EMA legend */}
+          <div className="t-ema-legend">
+            <span style={{ color: "#38bdf8" }}>▬ EMA 9</span>
+            <span style={{ color: "#f59e0b" }}>▬ EMA 21</span>
+            <span style={{ color: "#a78bfa" }}>▬ EMA 50</span>
+            {loading && <span className="t-loading">Loading chart...</span>}
+          </div>
+
+          {/* Chart */}
+          <div className="t-chart-container">
+            <CandleChart candles={candles} symbol={selected} interval={activeTf} />
+          </div>
+
+          {/* Indicator bar */}
+          <div className="t-indicator-bar">
+            <div className="ind-item">
+              <span className="ind-label">RSI 14</span>
+              <span className={`ind-value ${ind?.rsi != null ? (ind.rsi < 30 ? "val-green" : ind.rsi > 70 ? "val-red" : "val-white") : ""}`}>
+                {ind?.rsi?.toFixed(1) ?? "—"}
+              </span>
+              {ind?.rsi != null && (
+                <span className="ind-tag">{ind.rsi < 30 ? "OVERSOLD" : ind.rsi > 70 ? "OVERBOUGHT" : "NEUTRAL"}</span>
+              )}
+            </div>
+            <div className="ind-sep" />
+            <div className="ind-item">
+              <span className="ind-label">MACD</span>
+              <span className={`ind-value ${ind?.macdHist != null ? (ind.macdHist > 0 ? "val-green" : "val-red") : ""}`}>
+                {ind?.macdLine?.toFixed(4) ?? "—"}
+              </span>
+              {ind?.macdHist != null && (
+                <span className="ind-tag">{ind.macdHist > 0 ? "▲ BULL" : "▼ BEAR"}</span>
+              )}
+            </div>
+            <div className="ind-sep" />
+            <div className="ind-item">
+              <span className="ind-label">ATR</span>
+              <span className="ind-value val-white">{ind?.atr?.toFixed(4) ?? "—"}</span>
+            </div>
+            <div className="ind-sep" />
+            <div className="ind-item">
+              <span className="ind-label">EMA TREND</span>
+              {ind?.ema9 != null && ind?.ema21 != null && ind?.ema50 != null ? (
+                ind.ema9 > ind.ema21 && ind.ema21 > ind.ema50
+                  ? <span className="ind-tag val-green">▲ BULLISH</span>
+                  : ind.ema9 < ind.ema21 && ind.ema21 < ind.ema50
+                  ? <span className="ind-tag val-red">▼ BEARISH</span>
+                  : <span className="ind-tag">MIXED</span>
+              ) : <span className="ind-value">—</span>}
+            </div>
+          </div>
+        </main>
+
+        {/* ── Analysis Panel ────────────────────────────────────────────── */}
+        <aside className="t-analysis">
+
+          {/* AI Signal */}
+          <div className="t-section-label">AI SIGNAL</div>
+          <div className="signal-box" style={{ borderColor: sigColor }}>
+            <div className="signal-direction" style={{ color: sigColor }}>
+              {sig === "BUY" ? "▲ BUY" : sig === "SELL" ? "▼ SELL" : "◆ HOLD"}
+            </div>
+            <div className="signal-sym">{selInst.display} · {activeTf.toUpperCase()}</div>
+            <div className="signal-conf-label">AI CONFIDENCE</div>
+            <div className="signal-conf-bar-track">
+              <div className="signal-conf-bar-fill" style={{ width: `${conf}%`, background: sigColor }} />
+            </div>
+            <div className="signal-conf-pct" style={{ color: sigColor }}>{conf}%</div>
+          </div>
+
+          {/* Patterns */}
+          <div className="t-section-label" style={{ marginTop: 14 }}>
+            DETECTED PATTERNS {analysis ? `(${analysis.patterns.length})` : ""}
+          </div>
+          <div className="pattern-list">
+            {analysis === null ? (
+              <div className="no-data">Analyzing chart…</div>
+            ) : analysis.patterns.length === 0 ? (
+              <div className="no-data">No patterns detected on this bar</div>
+            ) : (
+              analysis.patterns.map((p, i) => (
+                <div key={`${p.name}-${i}`} className={`pattern-row pattern-${p.type}`}>
+                  <div className="pattern-top">
+                    <span className="pattern-name">{p.name}</span>
+                    <span className="pattern-rel">{p.reliability}%</span>
+                  </div>
+                  <div className="pattern-desc">{p.description}</div>
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* Orders / TP / SL */}
+          {analysis && sig !== "HOLD" && (
+            <>
+              <div className="t-section-label" style={{ marginTop: 14 }}>TRADE ORDER</div>
+              <div className="order-box">
+                <div className="order-row">
+                  <span className="order-label">DIRECTION</span>
+                  <span className="order-val" style={{ color: sigColor, fontWeight: 700 }}>{sig}</span>
+                </div>
+                <div className="order-row">
+                  <span className="order-label">ENTRY</span>
+                  <span className="order-val">{fmt(analysis.entryPrice, selected)}</span>
+                </div>
+                <div className="order-divider" />
+                {analysis.takeProfit.map((tp, i) => {
+                  const pct = ((tp - analysis.entryPrice) / analysis.entryPrice) * 100;
+                  return (
+                    <div key={i} className="order-row">
+                      <span className="order-label tp-label">TP{i + 1}</span>
+                      <span className="order-val tp-val">{fmt(tp, selected)}</span>
+                      <span className="order-pct tp-pct">{pct >= 0 ? "+" : ""}{pct.toFixed(2)}%</span>
+                    </div>
+                  );
+                })}
+                <div className="order-divider" />
+                <div className="order-row">
+                  <span className="order-label sl-label">STOP LOSS</span>
+                  <span className="order-val sl-val">{fmt(analysis.stopLoss, selected)}</span>
+                  <span className="order-pct sl-pct">
+                    {(((analysis.stopLoss - analysis.entryPrice) / analysis.entryPrice) * 100).toFixed(2)}%
+                  </span>
+                </div>
+                {analysis.takeProfit[1] != null && (() => {
+                  const reward = Math.abs(analysis.takeProfit[1] - analysis.entryPrice);
+                  const risk   = Math.abs(analysis.stopLoss - analysis.entryPrice);
+                  return (
+                    <div className="order-rr">
+                      <span>Risk / Reward</span>
+                      <span className="rr-val">1:{risk > 0 ? (reward / risk).toFixed(1) : "—"}</span>
+                    </div>
+                  );
+                })()}
+              </div>
+            </>
+          )}
+
+          {/* Indicators grid */}
+          <div className="t-section-label" style={{ marginTop: 14 }}>INDICATORS</div>
+          <div className="ind-grid">
+            {(["ema9", "ema21", "ema50", "ema200"] as const).map(key => (
+              <div key={key} className="ind-grid-item">
+                <span className="ind-g-label">{key.toUpperCase()}</span>
+                <span className="ind-g-val">{ind?.[key] != null ? (ind[key] as number).toFixed(4) : "—"}</span>
+              </div>
+            ))}
+          </div>
+          <div className="ind-grid" style={{ marginTop: 5 }}>
+            {[
+              { label: "MACD", val: ind?.macdLine, colored: true },
+              { label: "SIGNAL", val: ind?.macdSignal, colored: false },
+              { label: "HIST", val: ind?.macdHist, colored: true },
+              { label: "RSI", val: ind?.rsi, colored: false },
+            ].map(({ label, val, colored }) => (
+              <div key={label} className="ind-grid-item">
+                <span className="ind-g-label">{label}</span>
+                <span className={`ind-g-val ${colored && val != null ? (val > 0 ? "val-green" : "val-red") : ""}`}>
+                  {val != null ? val.toFixed(4) : "—"}
+                </span>
+              </div>
+            ))}
+          </div>
+        </aside>
+      </div>
     </div>
   );
 }

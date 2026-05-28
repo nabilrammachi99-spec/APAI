@@ -1,0 +1,3 @@
+- [Trading terminal data sources](trading-data-sources.md) — Binance geo-blocked (451) on Replit; all 8 symbols (incl. BTC/ETH) use Yahoo Finance server-side.
+- [TS2308 Orval collision fix](orval-ts2308.md) — Params types exported from both generated/api.ts and types/; fix: enumerate types/index.ts entries individually, skip *Params files.
+- [React state naming](react-state-naming.md) — Never name React state `interval`/`setInterval` — shadows global window.setInterval; use `activeTf`/`setActiveTf` pattern.

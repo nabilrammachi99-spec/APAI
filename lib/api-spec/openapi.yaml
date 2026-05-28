@@ -1,22 +1,22 @@
 openapi: 3.1.0
 info:
-  # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: Trading Terminal API
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: market
+    description: Market data and analysis
 paths:
   /healthz:
     get:
       operationId: healthCheck
       tags: [health]
       summary: Health check
-      description: Returns server health status
       responses:
         "200":
           description: Healthy
@@ -24,6 +24,70 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  /candles/{symbol}/{interval}:
+    get:
+      operationId: getCandles
+      tags: [market]
+      summary: Get OHLCV candlestick data
+      parameters:
+        - name: symbol
+          in: path
+          required: true
+          schema: { type: string }
+        - name: interval
+          in: path
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Candle data array
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Candle"
+
+  /analysis/{symbol}:
+    get:
+      operationId: getAnalysis
+      tags: [market]
+      summary: Get AI pattern analysis for a symbol
+      parameters:
+        - name: symbol
+          in: path
+          required: true
+          schema: { type: string }
+        - name: interval
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Symbol analysis with patterns and signals
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SymbolAnalysis"
+
+  /signals:
+    get:
+      operationId: getSignals
+      tags: [market]
+      summary: Get trading signals for all symbols
+      responses:
+        "200":
+          description: Trading signals
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/TradingSignal"
+
 components:
   schemas:
     HealthStatus:
@@ -34,3 +98,70 @@ components:
       required:
         - status
 
+    Candle:
+      type: object
+      required: [time, open, high, low, close, volume]
+      properties:
+        time:    { type: integer }
+        open:    { type: number }
+        high:    { type: number }
+        low:     { type: number }
+        close:   { type: number }
+        volume:  { type: number }
+
+    PatternResult:
+      type: object
+      required: [name, type, reliability, description]
+      properties:
+        name:        { type: string }
+        type:        { type: string, enum: [bullish, bearish, neutral] }
+        reliability: { type: integer }
+        description: { type: string }
+
+    IndicatorValues:
+      type: object
+      required: [rsi, ema9, ema21, ema50, ema200, macdLine, macdSignal, macdHist, atr]
+      properties:
+        rsi:        { type: ["number", "null"] }
+        ema9:       { type: ["number", "null"] }
+        ema21:      { type: ["number", "null"] }
+        ema50:      { type: ["number", "null"] }
+        ema200:     { type: ["number", "null"] }
+        macdLine:   { type: ["number", "null"] }
+        macdSignal: { type: ["number", "null"] }
+        macdHist:   { type: ["number", "null"] }
+        atr:        { type: ["number", "null"] }
+
+    SymbolAnalysis:
+      type: object
+      required: [symbol, interval, patterns, indicators, signal, confidence, takeProfit, stopLoss, entryPrice]
+      properties:
+        symbol:     { type: string }
+        interval:   { type: string }
+        patterns:
+          type: array
+          items: { $ref: "#/components/schemas/PatternResult" }
+        indicators: { $ref: "#/components/schemas/IndicatorValues" }
+        signal:     { type: string, enum: [BUY, SELL, HOLD] }
+        confidence: { type: integer }
+        takeProfit:
+          type: array
+          items: { type: number }
+        stopLoss:   { type: number }
+        entryPrice: { type: number }
+
+    TradingSignal:
+      type: object
+      required: [symbol, signal, confidence, pattern, interval, takeProfit, stopLoss, entryPrice, timestamp]
+      properties:
+        symbol:     { type: string }
+        signal:     { type: string, enum: [BUY, SELL, HOLD] }
+        confidence: { type: integer }
+        pattern:    { type: string }
+        interval:   { type: string }
+        takeProfit:
+          type: array
+          items: { type: number }
+        stopLoss:   { type: number }
+        entryPrice: { type: number }
+        timestamp:  { type: string }
