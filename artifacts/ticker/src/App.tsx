@@ -204,15 +204,20 @@ export default function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ symbol: selected, interval: activeTf }),
       });
-      if (!res.ok) {
-        const err = await res.json() as { error?: string };
-        setAiInsight(err.error ?? "AI unavailable. Please configure your OpenAI API key.");
+      const data = await res.json() as { analysis?: string; error?: string };
+      if (!res.ok || data.error) {
+        if (data.error === "quota_exceeded") {
+          setAiInsight("⚠ Gemini quota épuisé. Activez la facturation sur https://ai.google.dev ou utilisez une autre clé API.");
+        } else if (data.error === "invalid_key") {
+          setAiInsight("⚠ Clé Gemini invalide. Vérifiez votre clé API dans les Secrets.");
+        } else {
+          setAiInsight("⚠ AI indisponible. Vérifiez votre clé GEMINI_API_KEY.");
+        }
         return;
       }
-      const data = await res.json() as { analysis: string };
-      setAiInsight(data.analysis);
+      setAiInsight(data.analysis ?? "");
     } catch {
-      setAiInsight("AI unavailable. Please configure your OpenAI API key.");
+      setAiInsight("⚠ Erreur de connexion à l'API AI.");
     } finally {
       setAiLoading(false);
     }

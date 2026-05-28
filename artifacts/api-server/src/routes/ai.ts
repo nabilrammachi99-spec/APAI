@@ -7,7 +7,7 @@ const router = Router();
 
 const GEMINI_KEY = process.env["GEMINI_API_KEY"] ?? "";
 const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
-const GEMINI_MODEL = "gemini-2.0-flash";
+const GEMINI_MODEL = "gemini-1.5-flash";
 
 const SYSTEM_PROMPT = `You are TradeAI, an expert trading analyst embedded in a professional trading terminal.
 You have deep knowledge of technical analysis, candlestick patterns, price action, and risk management.
@@ -99,7 +99,8 @@ router.post("/ai/chat", async (req, res) => {
     if (!response.ok || !response.body) {
       const errText = await response.text().catch(() => "unknown");
       req.log.error({ status: response.status, errText }, "Gemini API error");
-      res.write(`data: ${JSON.stringify({ error: `Gemini error ${response.status}` })}\n\n`);
+      const errMsg = response.status === 429 ? "quota_exceeded" : response.status === 400 ? "invalid_key" : `Gemini error ${response.status}`;
+      res.write(`data: ${JSON.stringify({ error: errMsg })}\n\n`);
       res.end();
       return;
     }
@@ -179,7 +180,13 @@ router.post("/ai/quick-analysis", async (req, res) => {
     if (!response.ok) {
       const errText = await response.text().catch(() => "");
       req.log.error({ status: response.status, errText }, "Gemini quick-analysis error");
-      res.status(503).json({ error: "AI unavailable" });
+      if (response.status === 429) {
+        res.status(429).json({ error: "quota_exceeded" });
+      } else if (response.status === 400) {
+        res.status(401).json({ error: "invalid_key" });
+      } else {
+        res.status(503).json({ error: "AI unavailable" });
+      }
       return;
     }
 
