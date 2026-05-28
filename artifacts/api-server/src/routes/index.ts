@@ -4,6 +4,8 @@ import candlesRouter from "./candles.js";
 import analysisRouter from "./analysis.js";
 import signalsRouter from "./signals.js";
 import pricesRouter from "./prices.js";
+import aiRouter from "./ai.js";
+import allSignalsRouter from "./allsignals.js";
 
 const router: IRouter = Router();
 
@@ -12,5 +14,7 @@ router.use(pricesRouter);
 router.use(candlesRouter);
 router.use(analysisRouter);
 router.use(signalsRouter);
+router.use(aiRouter);
+router.use(allSignalsRouter);
 
 export default router;

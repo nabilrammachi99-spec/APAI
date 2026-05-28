@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import CandleChart from "./CandleChart";
+import AiChat from "./AiChat";
+import SignalsPage from "./SignalsPage";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface Candle { time: number; open: number; high: number; low: number; close: number; volume: number; }
@@ -8,7 +10,7 @@ interface IndicatorValues { rsi: number | null; ema9: number | null; ema21: numb
 interface Analysis { symbol: string; interval: string; patterns: PatternResult[]; indicators: IndicatorValues; signal: "BUY" | "SELL" | "HOLD"; confidence: number; takeProfit: number[]; stopLoss: number; entryPrice: number; }
 type Category = "crypto" | "forex" | "metals";
 type Flash = "up" | "down" | null;
-interface Instrument { symbol: string; display: string; category: Category; price: number | null; changePct: number | null; flash: Flash; }
+interface Instrument { symbol: string; display: string; category: Category; price: number | null; displayPrice: number | null; changePct: number | null; flash: Flash; }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 const SYMBOLS: Pick<Instrument, "symbol" | "display" | "category">[] = [
@@ -48,8 +50,21 @@ function pollMs(selectedTf: TF): number {
 }
 function makeInitial(): Record<string, Instrument> {
   const m: Record<string, Instrument> = {};
-  for (const s of SYMBOLS) m[s.symbol] = { ...s, price: null, changePct: null, flash: null };
+  for (const s of SYMBOLS) m[s.symbol] = { ...s, price: null, displayPrice: null, changePct: null, flash: null };
   return m;
+}
+
+// Tick simulation: nudge displayPrice toward real price in small random steps
+function nudge(display: number | null, real: number | null, sym: string): number | null {
+  if (real === null) return display;
+  if (display === null) return real;
+  const dec = getDecimals(sym);
+  const pip = Math.pow(10, -dec);
+  const diff = real - display;
+  if (Math.abs(diff) < pip * 0.5) return real;
+  // move 10–30% of the gap plus tiny random noise
+  const step = diff * (0.1 + Math.random() * 0.2) + (Math.random() - 0.5) * pip * 2;
+  return display + step;
 }
 
 // ─── App ─────────────────────────────────────────────────────────────────────
@@ -61,12 +76,39 @@ export default function App() {
   const [analysis,    setAnalysis]    = useState<Analysis | null>(null);
   const [loading,     setLoading]     = useState(false);
   const [clock,       setClock]       = useState(() => new Date());
+  const [showChat,    setShowChat]    = useState(false);
+  const [showSignals, setShowSignals] = useState(false);
+  const [aiInsight,   setAiInsight]   = useState<string | null>(null);
+  const [aiLoading,   setAiLoading]   = useState(false);
+
   const flashTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const candleAbort = useRef<AbortController | null>(null);
+  const realPrices  = useRef<Record<string, number | null>>({});
 
   // ── Clock ──────────────────────────────────────────────────────────────────
   useEffect(() => {
     const id = window.setInterval(() => setClock(new Date()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // ── Tick simulation (300ms) — interpolates displayPrice toward real ─────────
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setInstruments(prev => {
+        const next = { ...prev };
+        let changed = false;
+        for (const sym of Object.keys(next)) {
+          const row = next[sym];
+          const real = realPrices.current[sym] ?? row.price;
+          const nudged = nudge(row.displayPrice, real, sym);
+          if (nudged !== row.displayPrice) {
+            next[sym] = { ...row, displayPrice: nudged };
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }, 280);
     return () => window.clearInterval(id);
   }, []);
 
@@ -76,10 +118,10 @@ export default function App() {
     setInstruments(p => ({ ...p, [sym]: { ...p[sym], flash: dir } }));
     flashTimers.current[sym] = setTimeout(() => {
       setInstruments(p => ({ ...p, [sym]: { ...p[sym], flash: null } }));
-    }, 700);
+    }, 800);
   }, []);
 
-  // ── Live prices from backend proxy ─────────────────────────────────────────
+  // ── Live prices from backend (every 10s) ──────────────────────────────────
   useEffect(() => {
     let alive = true;
     async function fetchPrices() {
@@ -90,19 +132,20 @@ export default function App() {
         const data: Record<string, { price: number | null; changePct: number | null }> = await res.json();
         for (const [sym, info] of Object.entries(data)) {
           if (!info.price) continue;
-          setInstruments(prev => {
-            const old = prev[sym];
-            if (!old) return prev;
-            const dir: Flash = old.price !== null && info.price !== null && info.price !== old.price
-              ? info.price > old.price ? "up" : "down" : null;
-            if (dir) setTimeout(() => triggerFlash(sym, dir), 0);
-            return { ...prev, [sym]: { ...old, price: info.price, changePct: info.changePct ?? old.changePct } };
-          });
+          const oldReal = realPrices.current[sym];
+          realPrices.current[sym] = info.price;
+          const dir: Flash = oldReal !== null && oldReal !== undefined && info.price !== oldReal
+            ? info.price > oldReal ? "up" : "down" : null;
+          if (dir) setTimeout(() => triggerFlash(sym, dir), 0);
+          setInstruments(prev => ({
+            ...prev,
+            [sym]: { ...prev[sym], price: info.price, changePct: info.changePct ?? prev[sym].changePct },
+          }));
         }
       } catch { /* silent */ }
     }
     fetchPrices();
-    const id = window.setInterval(fetchPrices, 12000);
+    const id = window.setInterval(fetchPrices, 10000);
     return () => { alive = false; window.clearInterval(id); };
   }, [triggerFlash]);
 
@@ -151,6 +194,30 @@ export default function App() {
     return () => { alive = false; window.clearInterval(id); };
   }, [selected, activeTf]);
 
+  // ── AI Quick Insight ───────────────────────────────────────────────────────
+  const fetchAiInsight = useCallback(async () => {
+    setAiLoading(true);
+    setAiInsight(null);
+    try {
+      const res = await fetch("/api/ai/quick-analysis", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ symbol: selected, interval: activeTf }),
+      });
+      if (!res.ok) {
+        const err = await res.json() as { error?: string };
+        setAiInsight(err.error ?? "AI unavailable. Please configure your OpenAI API key.");
+        return;
+      }
+      const data = await res.json() as { analysis: string };
+      setAiInsight(data.analysis);
+    } catch {
+      setAiInsight("AI unavailable. Please configure your OpenAI API key.");
+    } finally {
+      setAiLoading(false);
+    }
+  }, [selected, activeTf]);
+
   // ─────────────────────────────────────────────────────────────────────────
   const sig      = analysis?.signal ?? "HOLD";
   const sigColor = sig === "BUY" ? "#00e676" : sig === "SELL" ? "#f44336" : "#64748b";
@@ -158,6 +225,19 @@ export default function App() {
   const selInst  = SYMBOLS.find(s => s.symbol === selected)!;
   const ind      = analysis?.indicators;
   const selRow   = instruments[selected];
+
+  if (showSignals) {
+    return (
+      <SignalsPage
+        onClose={() => setShowSignals(false)}
+        onSelectSymbol={(sym, tf) => {
+          setSelected(sym);
+          setActiveTf(tf as TF);
+          setShowSignals(false);
+        }}
+      />
+    );
+  }
 
   return (
     <div className="terminal-root">
@@ -169,6 +249,12 @@ export default function App() {
             <div className="t-title">TRADING TERMINAL</div>
             <div className="t-subtitle">REAL-TIME ANALYSIS · AI SIGNALS · PATTERN DETECTION</div>
           </div>
+        </div>
+        <div className="t-header-center">
+          <button className="t-nav-btn t-nav-signals" onClick={() => setShowSignals(true)}>
+            <span className="t-nav-dot" />
+            ACTIVE SIGNALS
+          </button>
         </div>
         <div className="t-clock">{clock.toLocaleTimeString("en-US", { hour12: false })} UTC</div>
         <div className="t-live-badge">
@@ -186,6 +272,7 @@ export default function App() {
             const row = instruments[s.symbol];
             const isActive = s.symbol === selected;
             const up = (row.changePct ?? 0) >= 0;
+            const displayP = row.displayPrice ?? row.price;
             return (
               <div
                 key={s.symbol}
@@ -198,7 +285,7 @@ export default function App() {
                 </div>
                 <div className="wl-right">
                   <span className={`wl-price ${row.flash === "up" ? "price-up" : row.flash === "down" ? "price-down" : ""}`}>
-                    {fmt(row.price, s.symbol)}
+                    {fmt(displayP, s.symbol)}
                   </span>
                   {row.changePct !== null && (
                     <span className={`wl-pct ${up ? "pct-up" : "pct-down"}`}>{fmtPct(row.changePct)}</span>
@@ -210,13 +297,13 @@ export default function App() {
         </aside>
 
         {/* ── Chart Area ────────────────────────────────────────────────── */}
-        <main className="t-chart-area">
+        <main className="t-chart-area" style={{ position: "relative" }}>
           {/* Chart header */}
           <div className="t-chart-header">
             <div className="t-chart-symbol-info">
               <span className="t-chart-sym">{selInst.display}</span>
               <span className="t-chart-cat" style={{ color: CAT_COLOR[selInst.category] }}>{CAT_LABEL[selInst.category]}</span>
-              <span className="t-chart-price">{fmt(selRow?.price ?? null, selected)}</span>
+              <span className="t-chart-price">{fmt(selRow?.displayPrice ?? selRow?.price ?? null, selected)}</span>
               {selRow?.changePct !== null && selRow?.changePct !== undefined && (
                 <span className={`t-chart-change ${selRow.changePct >= 0 ? "pct-up" : "pct-down"}`}>
                   {fmtPct(selRow.changePct)}
@@ -236,13 +323,39 @@ export default function App() {
             </div>
           </div>
 
-          {/* EMA legend */}
+          {/* EMA legend + AI button */}
           <div className="t-ema-legend">
             <span style={{ color: "#38bdf8" }}>▬ EMA 9</span>
             <span style={{ color: "#f59e0b" }}>▬ EMA 21</span>
             <span style={{ color: "#a78bfa" }}>▬ EMA 50</span>
             {loading && <span className="t-loading">Loading chart...</span>}
+            <div style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
+              <button
+                className={`ai-insight-btn ${aiLoading ? "ai-insight-loading" : ""}`}
+                onClick={fetchAiInsight}
+                disabled={aiLoading}
+                title="Get AI analysis of this chart"
+              >
+                {aiLoading ? "⟳" : "⬡"} AI ANALYSIS
+              </button>
+              <button
+                className="ai-chat-open-btn"
+                onClick={() => setShowChat(c => !c)}
+                title="Open AI Chat"
+              >
+                💬 AI CHAT
+              </button>
+            </div>
           </div>
+
+          {/* AI Insight banner */}
+          {aiInsight && (
+            <div className="ai-insight-banner">
+              <div className="ai-insight-icon">⬡</div>
+              <div className="ai-insight-text">{aiInsight}</div>
+              <button className="ai-insight-dismiss" onClick={() => setAiInsight(null)}>✕</button>
+            </div>
+          )}
 
           {/* Chart */}
           <div className="t-chart-container">
@@ -287,6 +400,15 @@ export default function App() {
               ) : <span className="ind-value">—</span>}
             </div>
           </div>
+
+          {/* AI Chat floating panel */}
+          {showChat && (
+            <AiChat
+              symbol={selected}
+              interval={activeTf}
+              onClose={() => setShowChat(false)}
+            />
+          )}
         </main>
 
         {/* ── Analysis Panel ────────────────────────────────────────────── */}
