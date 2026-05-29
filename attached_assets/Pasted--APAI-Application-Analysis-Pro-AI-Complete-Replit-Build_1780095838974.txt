@@ -1,0 +1,1002 @@
+# APAI — Application Analysis Pro AI
+## Complete Replit Build Prompt — VERSION 2 (EXPANDED)
+
+---
+
+## 🎯 PROJECT OVERVIEW
+
+Build a full-stack professional trading analysis web application called **APAI** (Application Analysis Pro AI).
+
+- **Full name**: Application Analysis Pro AI
+- **Short name**: APAI
+- **Target users**: Traders and analysts (retail + professional)
+- **Deployment**: Replit (full-stack, Node.js + React)
+- **Standard**: Bloomberg Terminal + TradingView Pro level quality
+
+---
+
+## 🏗️ TECH STACK
+
+- **Frontend**: React + Vite + TailwindCSS
+- **Backend**: Node.js + Express
+- **Database**: PostgreSQL (Replit DB or Neon)
+- **Auth**: Firebase Auth (Google OAuth + Email/Password)
+- **Charts**: `lightweight-charts` v4 by TradingView (open source)
+- **Real-time WebSocket**: Native WebSocket + `ws` library on backend
+- **AI**: Anthropic Claude API (`claude-sonnet-4-20250514`)
+- **State management**: Zustand
+- **Routing**: React Router v6
+
+---
+
+## 🔐 AUTHENTICATION SYSTEM
+
+Two login methods, both professional:
+
+### Method 1 — Google OAuth (Gmail)
+- "Sign in with Google" button with Google branding
+- Firebase Google Auth redirect flow
+- Store user profile (name, email, avatar) in PostgreSQL after first login
+
+### Method 2 — Email/Password Registration
+- Fields: Full Name, Email, Password, Confirm Password
+- Email verification on signup
+- Password reset via email link
+
+### Auth UI:
+- Professional split-screen login page
+- Left panel: APAI logo + animated trading chart background (dark, subtle animated candlesticks/grid)
+- Right panel: Login/Register form with smooth tab switch
+- Fully responsive — stacks vertically on mobile
+
+---
+
+## 📱 DUAL USAGE MODES
+
+The app auto-detects device and switches layout. User can also manually force a mode in Settings.
+
+### Mode 1 — Desktop (PC) — width > 1024px
+- Fixed sidebar navigation (collapsible to icons only)
+- Three-panel main layout: `[Sidebar] [Chart 60%] [Analysis+Chat 40%]`
+- Keyboard shortcuts:
+  - `1-9`: Switch timeframe
+  - `I`: Toggle indicator panel
+  - `D`: Toggle drawing tools
+  - `A`: Trigger AI analysis
+  - `/`: Focus search
+- Full indicator sub-panels below chart (RSI, MACD, Volume each in own row)
+- Resizable panels (drag divider)
+- Hover tooltips on all indicators
+
+### Mode 2 — Mobile (Telephone) — width ≤ 1024px
+- Bottom navigation bar: `🏠 Home | 📊 Chart | 🤖 AI | 💬 Chat | ⚙️ Settings`
+- Tab-based content (no side-by-side panels)
+- Touch-optimized chart: pinch to zoom, swipe to scroll
+- Collapsible indicator list
+- Full-screen chart mode (hide nav bars)
+- Floating "AI" button (FAB) bottom-right when on chart tab
+- Bottom sheet for AI analysis (slides up from bottom)
+
+---
+
+## 📊 PROFESSIONAL CHART ENGINE
+
+Use **Lightweight Charts v4** by TradingView.
+
+### Chart Types (switchable top-right):
+- Candlestick (default)
+- Heikin Ashi
+- Line
+- Area
+- Bar (OHLC)
+
+### Chart Professional Requirements:
+- Dark background `#0d1117` for chart area, matching terminal aesthetic
+- Crisp, anti-aliased candles — green body `#26a69a` / red body `#ef5350`
+- Grid lines subtle `rgba(255,255,255,0.04)`
+- Crosshair always visible, snaps to candle
+- OHLCV data tooltip in top-left of chart (updates on hover)
+- Right price axis — current price highlighted with floating label
+- Bottom time axis — smart labeling (shows date on daily, time on intraday)
+- Auto-fit button (fit all candles in view)
+- Smooth scroll/zoom with inertia
+- Chart loads last 500 candles on open, loads more on scroll left (infinite scroll backward)
+- Watermark: "APAI" subtle in center of chart
+
+### Timeframes & Data Routing:
+
+> ⚠️ CRITICAL: Different asset types have different live data strategies per timeframe:
+
+| Timeframe | Crypto | Stocks | Forex | Indices |
+|-----------|--------|--------|-------|---------|
+| 1m | Binance WS live | Yahoo Finance poll 1min | Alpha Vantage poll | Yahoo poll |
+| 3m | Binance WS | Yahoo aggregated | Alpha Vantage | Yahoo |
+| 5m | Binance WS live | Yahoo Finance poll | Alpha Vantage | Yahoo |
+| 15m | Binance WS live | Yahoo Finance | Alpha Vantage | Yahoo |
+| 30m | Binance WS | Yahoo Finance | Alpha Vantage | Yahoo |
+| 1h | Binance WS live | Yahoo Finance | Alpha Vantage | Yahoo |
+| 2h | Binance WS | Yahoo aggregated | Alpha Vantage | Yahoo |
+| 4h | Binance WS live | Yahoo Finance | Alpha Vantage | Yahoo |
+| 1D | Binance REST | Yahoo Finance | Alpha Vantage | Yahoo — **HOLDING** |
+| 1W | Binance REST | Yahoo Finance | Alpha Vantage | Yahoo — **HOLDING** |
+| 1M | Binance REST | Yahoo Finance | Alpha Vantage | Yahoo — **HOLDING** |
+
+> **HOLDING TFs (1D, 1W, 1M)**: For stocks, forex, indices — these update only on market open/close. No need for live WebSocket. Use polling every 60 seconds for daily close updates. Only CRYPTO continues to stream live 24/7 on ALL timeframes including 1D/1W/1M.
+
+### Time Frame UI:
+- Horizontal pill buttons: `1m 3m 5m 15m 30m 1h 2h 4h 1D 1W 1M`
+- Active TF highlighted with accent color
+- TFs 1D/1W/1M show "(H)" badge when asset type is not crypto (indicating Holding/EOD data)
+
+---
+
+## 💰 REAL-TIME PRICES — LIVE STREAMING ARCHITECTURE
+
+> ⚠️ CRITICAL REQUIREMENT: Prices must be 100% REAL. Zero mock/fake data anywhere in the app.
+
+### Architecture: Backend Proxy WebSocket
+
+The backend acts as a proxy between external price APIs and the frontend:
+
+```
+Frontend  <──WS──>  APAI Backend  <──WS──>  Binance
+                                  <──REST──> Yahoo Finance
+                                  <──REST──> Alpha Vantage
+                                  <──REST──> ExchangeRate-API
+```
+
+**Why proxy?** Hides all API keys from client. Manages rate limits centrally. Multiplexes: many users watching same symbol share one upstream connection.
+
+### 1. CRYPTO — Binance WebSocket (LIVE, ALL TIMEFRAMES)
+
+```javascript
+// Candle stream (kline)
+wss://stream.binance.com:9443/ws/BTCUSDT@kline_1m
+
+// Ticker stream (for price bar)
+wss://stream.binance.com:9443/ws/BTCUSDT@ticker
+
+// Multi-stream (combine both)
+wss://stream.binance.com:9443/stream?streams=btcusdt@kline_1m/btcusdt@ticker
+```
+
+- New candle tick: update last candle in chart in real time (candle "grows" tick by tick)
+- When new candle opens: push new candle to chart
+- Price in header updates every tick (< 100ms latency)
+- 24h stats (high, low, volume, change %) from ticker stream
+- Historical candles: `GET https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=1m&limit=500`
+
+### 2. STOCKS — Yahoo Finance (Live during market hours)
+
+```javascript
+// Use yahoo-finance2 npm package (server-side only)
+const yahooFinance = require('yahoo-finance2').default;
+
+// Historical OHLCV
+const result = await yahooFinance.chart('AAPL', {
+  interval: '1m',
+  range: '1d'
+});
+
+// Quote (current price)
+const quote = await yahooFinance.quote('AAPL');
+// quote.regularMarketPrice, quote.regularMarketChangePercent
+```
+
+- During market hours (NYSE: 09:30–16:00 ET): poll every 5 seconds for 1m/5m charts
+- Outside market hours: show last close price, badge: "MARKET CLOSED"
+- Pre/post market: show pre/post market price if available with badge "PRE" or "POST"
+- 1D+ charts: poll every 60 seconds for close updates
+
+### 3. FOREX — Alpha Vantage + ExchangeRate-API
+
+```javascript
+// Alpha Vantage intraday
+GET https://www.alphavantage.co/query?function=FX_INTRADAY&from_symbol=EUR&to_symbol=USD&interval=5min&apikey=KEY
+
+// ExchangeRate-API for real-time rate
+GET https://v6.exchangerate-api.com/v6/KEY/pair/EUR/USD
+```
+
+- Forex market hours: 24/5 (Mon 00:00 Sydney → Fri 22:00 NY)
+- Poll every 10 seconds during market hours
+- 1D+ timeframes: poll every 60 seconds (daily close)
+- XAU/USD (Gold): treat as forex
+
+### 4. INDICES — Yahoo Finance
+
+```javascript
+// S&P500 symbol: ^GSPC
+// NASDAQ: ^IXIC
+// DAX: ^GDAXI
+// CAC40: ^FCHI
+// FTSE: ^FTSE
+
+const quote = await yahooFinance.quote('^GSPC');
+```
+
+- Poll every 10 seconds during respective market hours
+- 1D+ always "holding" mode — show last close + next session countdown
+
+### Price Display Requirements (in header bar, always visible):
+
+```
+[BTC/USDT]  $67,432.18  ▲ +2.34%  (+$1,543.00)
+H: $68,100  L: $66,200  Vol: 24,341 BTC  Mkt Cap: $1.33T
+```
+
+- Price number large and bold, color animates flash on change (green flash up / red flash down)
+- Change % shows arrow icon (▲/▼)
+- All values update in real time
+- Decimal precision: Crypto 2-8 decimals based on price, Stocks 2, Forex 4-5, Gold 2
+
+### Scrolling Ticker Bar (top of screen):
+
+- Horizontal auto-scrolling bar showing all watched/default assets
+- Format: `BTC $67,432 ▲2.34%   ETH $3,512 ▼0.87%   AAPL $189.45 ▲0.12%   EUR/USD 1.0823 ▼0.05%`
+- Smooth CSS animation scroll (not JS-based)
+- Click on ticker item → switches main chart to that asset
+
+---
+
+## 📐 TECHNICAL INDICATORS — DETAILED IMPLEMENTATION
+
+All indicators calculated on frontend from OHLCV data (no server needed for calculation).
+
+### Main Chart Overlays (drawn on candles):
+
+| Indicator | Default | Color | Settings |
+|-----------|---------|-------|----------|
+| EMA 9 | OFF | `#FFD700` | Period |
+| EMA 21 | OFF | `#FF8C00` | Period |
+| EMA 50 | ON | `#00BFFF` | Period |
+| EMA 200 | ON | `#FF6347` | Period |
+| SMA 200 | OFF | `#DA70D6` | Period |
+| Bollinger Bands | OFF | `#40E0D0` | Period, StdDev |
+| Ichimoku Cloud | OFF | Mixed | All settings |
+| VWAP | OFF | `#FFD700` | — |
+| Support/Resistance | ON | `#888` dashed | Auto-detect |
+
+### Sub-Panel Indicators (each in own panel below chart):
+
+#### Volume Panel (always visible, first sub-panel):
+- Color-coded volume bars: green candle = green volume, red candle = red volume
+- Volume MA (20) overlay on volume bars
+- Height: 80px
+
+#### RSI Panel:
+- Line chart, range 0–100
+- Overbought line at 70 (red dashed)
+- Oversold line at 30 (green dashed)
+- Current RSI value displayed in panel header
+- Background color shifts: above 70 = faint red zone, below 30 = faint green zone
+- Height: 100px
+
+#### MACD Panel:
+- MACD line (blue), Signal line (orange), Histogram (green/red bars)
+- Zero line dashed
+- Values in panel header
+- Height: 100px
+
+#### Stochastic Panel:
+- %K line (blue), %D line (orange)
+- Overbought at 80, Oversold at 20
+- Height: 80px
+
+#### ATR Panel (optional, toggle):
+- ATR line showing volatility
+- Height: 80px
+
+### Indicator Controls UI:
+- "Indicators" button top-right of chart opens a side panel/modal
+- Indicators grouped by category: Trend | Momentum | Volume | Volatility
+- Each has: toggle switch + gear icon → opens settings popup
+- Color picker for each indicator
+- "Save as preset" button
+- "Load preset" dropdown
+
+---
+
+## 🤖 AI ANALYSIS ENGINE — DETAILED
+
+### Context Sent to Claude for Each Analysis:
+
+```json
+{
+  "asset": "BTC/USDT",
+  "assetType": "crypto",
+  "timeframe": "4h",
+  "currentPrice": 67432.18,
+  "priceChange24h": "+2.34%",
+  "recentCandles": [...last 100 OHLCV candles...],
+  "indicators": {
+    "ema50": 65200,
+    "ema200": 58900,
+    "rsi": 62.4,
+    "macd": { "macd": 340, "signal": 290, "histogram": 50 },
+    "bollingerBands": { "upper": 69100, "middle": 66500, "lower": 63900 },
+    "volume24h": 24341,
+    "vwap": 66890,
+    "atr": 1240,
+    "supportLevels": [65000, 63500, 61000],
+    "resistanceLevels": [68000, 70000, 72500]
+  },
+  "detectedPatterns": ["Bull Flag", "Golden Cross forming"],
+  "marketSession": "asian",
+  "timestamp": "2026-05-29T14:32:00Z"
+}
+```
+
+### Analysis Output Structure (from Claude, returned as JSON):
+
+```json
+{
+  "timeframe": "4h",
+  "trend": {
+    "direction": "BULLISH",
+    "strength": "STRONG",
+    "confidence": 78
+  },
+  "signal": "BUY",
+  "signalStrength": "STRONG",
+  "keyLevels": {
+    "support": [65000, 63500],
+    "resistance": [68000, 70000],
+    "entryZone": [66800, 67200],
+    "stopLoss": 64800,
+    "takeProfit1": 69500,
+    "takeProfit2": 71000,
+    "takeProfit3": 74000
+  },
+  "riskReward": "1:3.2",
+  "patterns": [
+    {
+      "name": "Bull Flag",
+      "type": "continuation",
+      "confidence": 82,
+      "description": "Price consolidated after strong impulse. Breakout imminent.",
+      "historicalSuccessRate": 68,
+      "projectedTarget": 71200,
+      "candleIndices": [45, 67]
+    }
+  ],
+  "indicatorSummary": {
+    "rsi": "Bullish — approaching overbought but not there yet",
+    "macd": "Bullish crossover confirmed 3 candles ago",
+    "ema": "Price above EMA50 and EMA200 — double bullish",
+    "volume": "Volume increasing on up moves — healthy trend"
+  },
+  "summary": "BTC/USDT on 4h shows strong bullish momentum. EMA50/200 alignment confirms uptrend. Bull flag pattern suggests continuation toward 70k+ zone. Entry on pullback to 66,800-67,200 optimal.",
+  "warnings": ["RSI approaching 70 — watch for potential pullback", "Resistance at 68,000 may cause temporary rejection"],
+  "sentiment": "BULLISH",
+  "sentimentScore": 78
+}
+```
+
+### Analysis UI Cards:
+
+Each timeframe analysis displayed as a card:
+
+```
+┌─────────────────────────────────────────────┐
+│ 4H Analysis          🟢 BULLISH  78%         │
+├─────────────────────────────────────────────┤
+│ Signal: 🟢 BUY (STRONG)                      │
+│ Entry: $66,800 – $67,200                     │
+│ Stop Loss: $64,800  ⚡R/R: 1:3.2             │
+│ TP1: $69,500  TP2: $71,000  TP3: $74,000    │
+├─────────────────────────────────────────────┤
+│ Pattern: 🚩 Bull Flag (82% conf.)            │
+│ [VIEW ON CHART ↗]                            │
+├─────────────────────────────────────────────┤
+│ RSI: Neutral-Bullish  MACD: ✅ Bullish       │
+│ EMA: ✅ Above 50+200  VOL: ✅ Healthy         │
+├─────────────────────────────────────────────┤
+│ BTC shows strong bullish momentum. Entry on  │
+│ pullback to 66,800-67,200 optimal...         │
+│ ⚠️ RSI approaching 70 — watch for pullback   │
+└─────────────────────────────────────────────┘
+```
+
+### Pattern Detection with VISUAL PROOF
+
+When Claude detects a pattern:
+
+1. **Pattern overlay on chart**: Draw specific visual markers on the chart using Lightweight Charts `createLineSeries()` and `createPriceLine()`:
+   - Bull Flag: Draw flag pole (vertical lines), flag channel (parallel lines), breakout level (horizontal line)
+   - Head & Shoulders: Mark Left Shoulder, Head, Right Shoulder peaks with labels + neckline
+   - Double Top: Mark both tops + neckline + projected target
+   - Triangle: Draw converging trendlines
+   - Each overlay has a unique color and label
+
+2. **Pattern Proof Card** (appears in Analysis panel + can be expanded):
+   - Pattern name + emoji icon
+   - Confidence % with progress bar
+   - Description: what it means and what to expect
+   - Historical win rate (from Claude's knowledge)
+   - Projected price target with arrow indicator
+   - "View on Chart" button — zooms chart to the pattern area
+   - Screenshot capture of chart area (using `html2canvas` library)
+
+### Mass Analysis Mode:
+
+- Big button: `⚡ ANALYZE ALL TIMEFRAMES`
+- Progress bar while loading (calls Claude for each TF)
+- Results in unified table:
+
+```
+┌────────────────────────────────────────────────────────────────┐
+│ BTC/USDT — FULL ANALYSIS  |  Generated: 14:32 UTC             │
+├──────┬──────────┬────────┬───────────┬──────────┬─────────────┤
+│ TF   │ Trend    │ Signal │ Pattern   │ Key Level│ Conf.       │
+├──────┼──────────┼────────┼───────────┼──────────┼─────────────┤
+│ 1m   │ 🔴 BEAR  │ SELL   │ Bear Doji │ 67,200   │ 61%         │
+│ 5m   │ 🟡 NEUT  │ WAIT   │ None      │ 67,000   │ 55%         │
+│ 15m  │ 🟢 BULL  │ BUY    │ Bull Flag │ 66,800   │ 72%         │
+│ 1h   │ 🟢 BULL  │ BUY    │ Breakout  │ 65,000   │ 79%         │
+│ 4h   │ 🟢 BULL  │ BUY    │ Bull Flag │ 63,500   │ 78%         │
+│ 1D   │ 🟢 BULL  │ HOLD   │ Uptrend   │ 58,900   │ 85%         │
+│ 1W   │ 🟢 BULL  │ HOLD   │ Bull Run  │ 50,000   │ 88%         │
+├──────┴──────────┴────────┴───────────┴──────────┴─────────────┤
+│ CONSENSUS: 🟢 BULLISH (6/7 TFs aligned)  Overall Conf: 74%   │
+│ SUGGESTED ACTION: BUY on 15m/1h/4h confluence                 │
+└────────────────────────────────────────────────────────────────┘
+```
+
+### AI Chat (per asset, context-aware):
+
+- Chat panel anchored to current asset
+- System prompt includes: current price, all indicator values, active TF, detected patterns, last analysis result
+- Quick action chips: "Is this a good entry?" | "What does RSI say?" | "Best SL level?" | "Explain the pattern" | "Risk of trade?"
+- Chat history saved per (user, asset) pair in DB
+- Typing animation (3 dots)
+- Streamed response (SSE streaming from Claude API)
+- Each message shows timestamp
+- "Copy" button on each AI response
+- "New analysis" button refreshes context
+
+---
+
+## 🗂️ APP STRUCTURE & NAVIGATION
+
+### Desktop Sidebar (fixed left, 260px, collapsible to 60px):
+
+```
+APAI Logo
+──────────────
+🏠 Dashboard
+🔍 Search Asset
+──────────────
+📊 MARKETS
+  🪙 Crypto
+  📈 Stocks
+  💱 Forex
+  📊 Indices
+──────────────
+🤖 AI ANALYSIS
+  📋 Single TF
+  ⚡ Mass Analysis
+  🔭 Pattern Scanner
+──────────────
+💬 AI Chat
+📰 News Feed
+──────────────
+⭐ Watchlist
+🔔 Alerts
+──────────────
+⚙️ Settings
+👤 Profile
+```
+
+### Mobile Bottom Nav (fixed bottom):
+```
+🏠 Home | 📊 Chart | 🤖 AI | 💬 Chat | ☰ More
+```
+
+---
+
+## 🎨 PROFESSIONAL UI DESIGN SYSTEM
+
+### Color Palette:
+```css
+--bg-primary: #0d1117;       /* main background */
+--bg-secondary: #161b22;     /* cards, panels */
+--bg-tertiary: #21262d;      /* input fields, hover states */
+--border: rgba(240,246,252,0.1);
+--text-primary: #e6edf3;
+--text-secondary: #8b949e;
+--accent-blue: #388bfd;
+--accent-cyan: #00d4ff;
+--bullish: #26a69a;          /* green */
+--bearish: #ef5350;          /* red */
+--warning: #ffa726;
+--neutral: #888;
+```
+
+### Typography:
+- **Numbers/prices**: `'Space Mono', monospace` — crisp, aligned
+- **UI text**: `'Outfit', sans-serif` — clean, modern
+- **Headers**: `'Syne', sans-serif` — strong, professional
+
+### Component Library:
+
+**Price Badge**:
+```
+$67,432.18  ▲+2.34%
+```
+Green or red depending on direction. Flashes on change.
+
+**Signal Badge**:
+```
+🟢 BUY     🔴 SELL     🟡 WAIT/NEUTRAL
+```
+Color-coded pill with icon.
+
+**Confidence Bar**:
+```
+78% ████████░░ Confidence
+```
+Progress bar with percentage.
+
+**TF Tabs**:
+```
+[1m] [5m] [15m] [30m] [1h] [4h] [1D] [1W] [1M]
+```
+Active tab: solid fill. Inactive: ghost border.
+
+### Micro-interactions:
+- Price flash: brief green/red background flash on price change
+- Card hover: subtle `transform: translateY(-2px)` + glow
+- Button click: scale down slightly
+- Chart loading: skeleton animation
+- Analysis loading: pulsing card with "Analyzing..."
+- Toast notifications: slide in from top-right, auto-dismiss 4s
+
+---
+
+## 🔔 ALERTS & NOTIFICATIONS
+
+- **Price Alert**: User sets target price for any asset → backend checks every 5s → sends browser notification + toast
+- **Pattern Alert**: When pattern detected during auto-scan → toast with "View on Chart" button
+- **Session Alert**: When market opens/closes → optional notification
+- **All alerts stored in DB**, can be managed in Alerts page
+
+---
+
+## ⚙️ SETTINGS PAGE (organized in sections)
+
+### Appearance
+- Theme: Dark / Light / Auto (system)
+- Language: 🇫🇷 Français / 🇬🇧 English / 🇸🇦 العربية
+- Chart theme: Dark / Light
+
+### Trading Preferences
+- Default asset: (dropdown)
+- Default timeframe: (dropdown)
+- Default chart type: Candlestick / Line / Heikin Ashi
+- Saved indicator presets (name + save/load/delete)
+
+### Notifications
+- Price alerts: On/Off
+- Pattern alerts: On/Off
+- Market open/close: On/Off
+- Browser push notifications: Enable button
+
+### Data & Privacy
+- Clear analysis history
+- Clear chat history
+- Export my data (JSON)
+- Delete account
+
+### API Keys (for power users)
+- Custom Binance API key
+- Custom Alpha Vantage key
+- These override the app's default keys
+
+---
+
+## 👤 USER PROFILE
+
+- Avatar (from Google or uploaded, circular, 96px)
+- Display name (editable)
+- Email (read-only)
+- Joined date
+- Stats: `Analyses run: 147` | `Charts viewed: 892` | `Alerts triggered: 23`
+- Watchlist (show favorited assets with current price)
+- Recent analyses (last 10, with mini trend badge and link to re-open)
+
+---
+
+## 🗄️ DATABASE SCHEMA (PostgreSQL — complete)
+
+```sql
+-- Users
+CREATE TABLE users (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  email VARCHAR(255) UNIQUE NOT NULL,
+  name VARCHAR(255),
+  avatar_url TEXT,
+  auth_provider VARCHAR(50) DEFAULT 'email',
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  last_login TIMESTAMPTZ
+);
+
+-- Assets reference
+CREATE TABLE assets (
+  id SERIAL PRIMARY KEY,
+  symbol VARCHAR(50) NOT NULL,
+  name VARCHAR(255),
+  type VARCHAR(20) CHECK (type IN ('crypto','stock','forex','index')),
+  exchange VARCHAR(50),
+  UNIQUE(symbol, type)
+);
+
+-- Watchlist
+CREATE TABLE watchlist (
+  id SERIAL PRIMARY KEY,
+  user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+  symbol VARCHAR(50) NOT NULL,
+  asset_type VARCHAR(20) NOT NULL,
+  added_at TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE(user_id, symbol, asset_type)
+);
+
+-- Price Alerts
+CREATE TABLE price_alerts (
+  id SERIAL PRIMARY KEY,
+  user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+  symbol VARCHAR(50) NOT NULL,
+  asset_type VARCHAR(20) NOT NULL,
+  target_price DECIMAL(20,8) NOT NULL,
+  direction VARCHAR(10) CHECK (direction IN ('above','below')),
+  triggered BOOLEAN DEFAULT FALSE,
+  triggered_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- AI Analyses
+CREATE TABLE analyses (
+  id SERIAL PRIMARY KEY,
+  user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+  symbol VARCHAR(50) NOT NULL,
+  asset_type VARCHAR(20) NOT NULL,
+  timeframe VARCHAR(10) NOT NULL,
+  analysis_json JSONB NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- AI Chat Messages
+CREATE TABLE chat_messages (
+  id SERIAL PRIMARY KEY,
+  user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+  symbol VARCHAR(50) NOT NULL,
+  asset_type VARCHAR(20) NOT NULL,
+  role VARCHAR(20) CHECK (role IN ('user','assistant')),
+  content TEXT NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- User Settings
+CREATE TABLE user_settings (
+  id SERIAL PRIMARY KEY,
+  user_id UUID UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  theme VARCHAR(20) DEFAULT 'dark',
+  language VARCHAR(10) DEFAULT 'en',
+  default_tf VARCHAR(10) DEFAULT '1h',
+  default_symbol VARCHAR(50) DEFAULT 'BTC/USDT',
+  default_asset_type VARCHAR(20) DEFAULT 'crypto',
+  default_chart_type VARCHAR(20) DEFAULT 'candlestick',
+  indicator_presets JSONB DEFAULT '[]',
+  notification_prefs JSONB DEFAULT '{}',
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+```
+
+---
+
+## 🌐 BACKEND API ROUTES (complete)
+
+```
+AUTH
+POST   /api/auth/register          → create user
+POST   /api/auth/login             → login with email/password
+POST   /api/auth/google            → firebase google token verify
+POST   /api/auth/logout
+GET    /api/auth/me                → get current user
+
+PRICES (server proxy — hides API keys)
+GET    /api/prices/:symbol?type=   → current price snapshot
+GET    /api/candles/:symbol?type=&tf=&limit=  → OHLCV candles
+GET    /api/search?q=&type=        → search assets
+
+WATCHLIST
+GET    /api/watchlist
+POST   /api/watchlist              → { symbol, assetType }
+DELETE /api/watchlist/:symbol
+
+ALERTS
+GET    /api/alerts
+POST   /api/alerts                 → { symbol, assetType, targetPrice, direction }
+DELETE /api/alerts/:id
+PATCH  /api/alerts/:id/dismiss
+
+AI
+POST   /api/ai/analyze             → { symbol, type, timeframe, candles, indicators }
+POST   /api/ai/mass-analyze        → { symbol, type, allTFData[] }
+POST   /api/ai/chat                → { symbol, type, messages[], context }
+GET    /api/ai/chat/:symbol?type=  → chat history
+DELETE /api/ai/chat/:symbol?type=  → clear chat
+
+ANALYSIS HISTORY
+GET    /api/analyses?symbol=&type=&tf=&limit=
+DELETE /api/analyses/:id
+
+USER
+GET    /api/user/profile
+PATCH  /api/user/profile           → { name, avatar_url }
+GET    /api/user/settings
+PATCH  /api/user/settings
+DELETE /api/user/account
+
+WEBSOCKET (backend → frontend)
+WS /ws/prices                      → subscribe/unsubscribe to symbol price streams
+```
+
+---
+
+## 📁 COMPLETE FILE STRUCTURE
+
+```
+apai/
+├── client/
+│   ├── public/
+│   │   ├── favicon.ico
+│   │   └── logo.svg
+│   ├── src/
+│   │   ├── components/
+│   │   │   ├── Chart/
+│   │   │   │   ├── TradingChart.jsx          ← main chart component
+│   │   │   │   ├── ChartHeader.jsx           ← symbol, price, TF switcher
+│   │   │   │   ├── IndicatorPanel.jsx        ← indicator sidebar/modal
+│   │   │   │   ├── IndicatorSettings.jsx     ← per-indicator settings popup
+│   │   │   │   ├── DrawingToolbar.jsx        ← drawing tools sidebar
+│   │   │   │   ├── PatternOverlay.jsx        ← draws patterns on chart
+│   │   │   │   ├── SubPanels.jsx             ← RSI/MACD/Volume panels
+│   │   │   │   └── ChartSkeleton.jsx         ← loading skeleton
+│   │   │   │
+│   │   │   ├── Analysis/
+│   │   │   │   ├── AnalysisCard.jsx          ← single TF analysis card
+│   │   │   │   ├── AnalysisMass.jsx          ← all TF table
+│   │   │   │   ├── PatternCard.jsx           ← pattern proof card
+│   │   │   │   ├── PatternScanner.jsx        ← scan all assets for patterns
+│   │   │   │   ├── SignalBadge.jsx           ← BUY/SELL/WAIT badge
+│   │   │   │   └── ConfidenceBar.jsx
+│   │   │   │
+│   │   │   ├── Chat/
+│   │   │   │   ├── AIChat.jsx                ← chat window
+│   │   │   │   ├── ChatMessage.jsx
+│   │   │   │   ├── ChatInput.jsx
+│   │   │   │   └── QuickChips.jsx            ← suggested questions
+│   │   │   │
+│   │   │   ├── Prices/
+│   │   │   │   ├── TickerBar.jsx             ← scrolling top ticker
+│   │   │   │   ├── PriceDisplay.jsx          ← large price header
+│   │   │   │   └── AssetCard.jsx             ← mini asset card for lists
+│   │   │   │
+│   │   │   ├── Layout/
+│   │   │   │   ├── Sidebar.jsx               ← desktop sidebar
+│   │   │   │   ├── BottomNav.jsx             ← mobile bottom nav
+│   │   │   │   ├── TopBar.jsx                ← top bar (search, notifications)
+│   │   │   │   ├── PanelLayout.jsx           ← resizable panel container
+│   │   │   │   └── MobileSheet.jsx           ← bottom sheet for mobile
+│   │   │   │
+│   │   │   └── Auth/
+│   │   │       ├── LoginPage.jsx
+│   │   │       ├── RegisterPage.jsx
+│   │   │       └── ProtectedRoute.jsx
+│   │   │
+│   │   ├── hooks/
+│   │   │   ├── useMediaQuery.js              ← desktop/mobile detect
+│   │   │   ├── usePriceSocket.js             ← WS connection to backend
+│   │   │   ├── useIndicators.js              ← compute all indicators from OHLCV
+│   │   │   ├── usePatterns.js               ← pattern detection on OHLCV
+│   │   │   ├── useAuth.js                    ← firebase auth state
+│   │   │   └── useAnalysis.js               ← trigger + cache analysis
+│   │   │
+│   │   ├── store/
+│   │   │   ├── useStore.js                   ← main Zustand store
+│   │   │   ├── slices/
+│   │   │   │   ├── chartSlice.js
+│   │   │   │   ├── priceSlice.js
+│   │   │   │   ├── analysisSlice.js
+│   │   │   │   └── chatSlice.js
+│   │   │
+│   │   ├── utils/
+│   │   │   ├── indicators.js                 ← EMA, RSI, MACD, BB... calculations
+│   │   │   ├── patternDetection.js           ← pattern detection algorithms
+│   │   │   ├── formatters.js                 ← price formatting, % display
+│   │   │   └── constants.js                  ← timeframes, default assets, etc.
+│   │   │
+│   │   ├── pages/
+│   │   │   ├── Dashboard.jsx
+│   │   │   ├── ChartPage.jsx
+│   │   │   ├── AIAnalysisPage.jsx
+│   │   │   ├── PatternScannerPage.jsx
+│   │   │   ├── NewsPage.jsx
+│   │   │   ├── WatchlistPage.jsx
+│   │   │   ├── AlertsPage.jsx
+│   │   │   ├── SettingsPage.jsx
+│   │   │   └── ProfilePage.jsx
+│   │   │
+│   │   ├── App.jsx
+│   │   ├── main.jsx
+│   │   └── firebase.js                       ← firebase config
+│   │
+│   ├── index.html
+│   ├── vite.config.js
+│   ├── tailwind.config.js
+│   └── package.json
+│
+├── server/
+│   ├── routes/
+│   │   ├── auth.js
+│   │   ├── prices.js
+│   │   ├── ai.js
+│   │   ├── watchlist.js
+│   │   ├── alerts.js
+│   │   ├── analyses.js
+│   │   └── user.js
+│   │
+│   ├── services/
+│   │   ├── binanceService.js                 ← Binance REST + WS
+│   │   ├── yahooService.js                   ← Yahoo Finance via yahoo-finance2
+│   │   ├── alphaVantageService.js            ← Alpha Vantage forex
+│   │   ├── priceRouter.js                    ← routes to correct service by asset type
+│   │   ├── claudeService.js                  ← Claude API (analyze + chat)
+│   │   └── alertsChecker.js                  ← background job: check price alerts
+│   │
+│   ├── ws/
+│   │   └── priceWebSocket.js                 ← backend WS server, relays prices to clients
+│   │
+│   ├── middleware/
+│   │   ├── auth.js                           ← JWT verify
+│   │   └── rateLimit.js
+│   │
+│   ├── db/
+│   │   ├── index.js                          ← pg pool
+│   │   └── schema.sql
+│   │
+│   └── index.js                              ← Express app entry
+│
+├── .env
+├── .env.example
+├── package.json
+└── README.md
+```
+
+---
+
+## 🔑 ENVIRONMENT VARIABLES (.env)
+
+```env
+# ─── Anthropic ───
+ANTHROPIC_API_KEY=your_key_here
+
+# ─── Firebase ───
+FIREBASE_API_KEY=
+FIREBASE_AUTH_DOMAIN=
+FIREBASE_PROJECT_ID=
+FIREBASE_SERVICE_ACCOUNT_JSON=   # base64 encoded JSON for server-side
+
+# ─── Database ───
+DATABASE_URL=postgresql://user:pass@host:5432/apai
+
+# ─── Price APIs ───
+ALPHA_VANTAGE_KEY=        # Forex + Stocks fallback
+BINANCE_API_KEY=          # Optional for higher rate limits
+BINANCE_SECRET=
+EXCHANGERATE_API_KEY=     # ExchangeRate-API.com for FX rates
+
+# ─── App ───
+PORT=3000
+JWT_SECRET=your_random_secret_here
+NODE_ENV=development
+CLIENT_URL=http://localhost:5173
+```
+
+---
+
+## 📦 DEPENDENCIES (package.json)
+
+### Server:
+```json
+{
+  "express": "^4.18.2",
+  "cors": "^2.8.5",
+  "dotenv": "^16.3.1",
+  "pg": "^8.11.3",
+  "ws": "^8.14.2",
+  "axios": "^1.5.0",
+  "yahoo-finance2": "^2.9.0",
+  "firebase-admin": "^11.11.0",
+  "jsonwebtoken": "^9.0.2",
+  "express-rate-limit": "^7.1.1",
+  "node-cron": "^3.0.3"
+}
+```
+
+### Client:
+```json
+{
+  "react": "^18.2.0",
+  "react-dom": "^18.2.0",
+  "react-router-dom": "^6.18.0",
+  "lightweight-charts": "^4.1.1",
+  "zustand": "^4.4.6",
+  "firebase": "^10.5.2",
+  "axios": "^1.5.0",
+  "html2canvas": "^1.4.1",
+  "@tanstack/react-query": "^5.0.0",
+  "framer-motion": "^10.16.4",
+  "lucide-react": "^0.292.0",
+  "tailwindcss": "^3.3.5",
+  "vite": "^4.5.0"
+}
+```
+
+---
+
+## ✅ COMPLETION CHECKLIST
+
+### Auth & Access
+- [ ] Google OAuth login works
+- [ ] Email/Password register + login works
+- [ ] JWT sessions persist across refresh
+- [ ] Protected routes redirect to login
+
+### Chart & Prices
+- [ ] Candlestick chart renders correctly with dark theme
+- [ ] Real BTC price streams live (Binance WS)
+- [ ] Real stock prices load (Yahoo Finance)
+- [ ] Real forex rates load (Alpha Vantage)
+- [ ] Price header flashes on change
+- [ ] Ticker bar scrolls with live prices
+- [ ] All 11 timeframes work
+- [ ] 1D/1W/1M stocks/forex show "HOLDING" badge
+- [ ] Crypto 1D+ still streams live
+- [ ] Backward scroll loads more candles
+
+### Indicators
+- [ ] EMA 50/200 visible on chart
+- [ ] RSI sub-panel with overbought/oversold zones
+- [ ] MACD sub-panel with histogram
+- [ ] Volume panel always visible
+- [ ] Indicator toggle on/off works
+- [ ] Indicator settings (period, color) work
+
+### AI Analysis
+- [ ] Single TF analysis card renders with all fields
+- [ ] Mass analysis table shows all timeframes
+- [ ] Pattern detected → overlay drawn on chart
+- [ ] Pattern proof card appears
+- [ ] AI Chat responds with full asset context
+- [ ] Chat history saves and loads
+
+### Layout & Responsive
+- [ ] Desktop 3-panel layout works
+- [ ] Mobile bottom nav works
+- [ ] Chart is touch/pinch enabled on mobile
+- [ ] Bottom sheet for analysis on mobile
+- [ ] Auto-detect device mode
+
+### Features
+- [ ] Search any asset
+- [ ] Watchlist save/remove
+- [ ] Price alerts trigger
+- [ ] Settings save and persist
+- [ ] Profile page shows stats
+- [ ] Dark theme throughout
+
+---
+
+*APAI — Application Analysis Pro AI | Prompt Version 2 | 29/05/2026*
