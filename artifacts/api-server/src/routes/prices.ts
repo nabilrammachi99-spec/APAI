@@ -14,14 +14,42 @@ router.get("/prices", async (_req, res) => {
 
   const results = await Promise.allSettled(
     SUPPORTED_SYMBOLS.map(async (symbol) => {
-      const candles = await getCandles(symbol, "1d", 2);
-      if (candles.length === 0) return { symbol, price: null, changePct: null };
-      const latest = candles[candles.length - 1];
-      const prev   = candles.length > 1 ? candles[candles.length - 2] : null;
-      const changePct = prev && prev.close > 0
-        ? ((latest.close - prev.close) / prev.close) * 100
-        : null;
-      return { symbol, price: latest.close, changePct };
+      // Use 1m candles for live price (most recent close = live price)
+      // Use 1d candles for daily change%
+      const [minuteCandles, dailyCandles] = await Promise.allSettled([
+        getCandles(symbol, "1m", 5),
+        getCandles(symbol, "1d", 2),
+      ]);
+
+      let price: number | null = null;
+      let changePct: number | null = null;
+
+      // Live price from 1m data
+      if (minuteCandles.status === "fulfilled" && minuteCandles.value.length > 0) {
+        const latest = minuteCandles.value[minuteCandles.value.length - 1];
+        price = latest.close;
+      }
+
+      // Fallback to 1d if 1m unavailable
+      if (price === null && dailyCandles.status === "fulfilled" && dailyCandles.value.length > 0) {
+        price = dailyCandles.value[dailyCandles.value.length - 1].close;
+      }
+
+      // Daily change%: today's live price vs yesterday's close
+      if (dailyCandles.status === "fulfilled" && dailyCandles.value.length >= 2) {
+        const prevClose = dailyCandles.value[dailyCandles.value.length - 2].close;
+        if (price !== null && prevClose > 0) {
+          changePct = ((price - prevClose) / prevClose) * 100;
+        }
+      } else if (dailyCandles.status === "fulfilled" && dailyCandles.value.length === 1) {
+        // Only today's candle: use open vs close
+        const today = dailyCandles.value[0];
+        if (price !== null && today.open > 0) {
+          changePct = ((price - today.open) / today.open) * 100;
+        }
+      }
+
+      return { symbol, price, changePct };
     })
   );
 

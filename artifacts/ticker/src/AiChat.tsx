@@ -12,6 +12,8 @@ interface Props {
   onClose: () => void;
 }
 
+const MISTRAL_KEY = "EHMI3BbIHHNwH4EXan9OfS2ih3uR6bnA";
+
 export default function AiChat({ symbol, interval, onClose }: Props) {
   const [messages, setMessages] = useState<Message[]>([
     {
@@ -43,23 +45,40 @@ export default function AiChat({ symbol, interval, onClose }: Props) {
     const assistantMsg: Message = { role: "assistant", content: "", pending: true };
     setMessages(prev => [...prev, userMsg, assistantMsg]);
 
-    const history = [...messages, userMsg].map(m => ({ role: m.role, content: m.content }));
-
     abortRef.current = new AbortController();
 
     try {
-      const res = await fetch("/api/ai/chat", {
+      const systemMsg = {
+        role: "system",
+        content: `You are TradeAI, an expert trading assistant with live market data access. You are analyzing ${symbol} on the ${interval.toUpperCase()} timeframe. Provide concise, actionable trading insights. Focus on: price action, key levels, signals, risk management. Always mention specific price levels when relevant. Keep responses under 200 words.`,
+      };
+
+      const history = [...messages, userMsg].map(m => ({
+        role: m.role,
+        content: m.content,
+      }));
+
+      const res = await fetch("https://api.mistral.ai/v1/chat/completions", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: history, symbol, interval }),
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${MISTRAL_KEY}`,
+        },
+        body: JSON.stringify({
+          model: "mistral-small-latest",
+          messages: [systemMsg, ...history],
+          stream: true,
+          max_tokens: 500,
+          temperature: 0.7,
+        }),
         signal: abortRef.current.signal,
       });
 
       if (!res.ok || !res.body) {
-        const err = await res.json().catch(() => ({ error: "AI unavailable" })) as { error?: string };
+        const err = await res.json().catch(() => ({ message: "AI unavailable" })) as { message?: string };
         setMessages(prev => {
           const copy = [...prev];
-          copy[copy.length - 1] = { role: "assistant", content: err.error ?? "AI unavailable. Please configure your OpenAI API key." };
+          copy[copy.length - 1] = { role: "assistant", content: err.message ?? "AI unavailable." };
           return copy;
         });
         setStreaming(false);
@@ -77,25 +96,41 @@ export default function AiChat({ symbol, interval, onClose }: Props) {
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split("\n");
         buffer = lines.pop() ?? "";
+
         for (const line of lines) {
           if (!line.startsWith("data:")) continue;
           const data = line.slice(5).trim();
-          if (data === "[DONE]") continue;
-          try {
-            const parsed = JSON.parse(data) as { content?: string; done?: boolean; error?: string };
-            if (parsed.error) {
-              accumulated = parsed.error;
-            } else if (parsed.content) {
-              accumulated += parsed.content;
-            }
+          if (data === "[DONE]") {
             setMessages(prev => {
               const copy = [...prev];
-              copy[copy.length - 1] = { role: "assistant", content: accumulated, pending: !parsed.done };
+              copy[copy.length - 1] = { ...copy[copy.length - 1], pending: false };
+              return copy;
+            });
+            continue;
+          }
+          try {
+            const parsed = JSON.parse(data) as {
+              choices?: Array<{
+                delta?: { content?: string };
+                finish_reason?: string;
+              }>;
+            };
+            const chunk = parsed.choices?.[0]?.delta?.content ?? "";
+            const finished = parsed.choices?.[0]?.finish_reason === "stop";
+            if (chunk) accumulated += chunk;
+            setMessages(prev => {
+              const copy = [...prev];
+              copy[copy.length - 1] = {
+                role: "assistant",
+                content: accumulated,
+                pending: !finished,
+              };
               return copy;
             });
           } catch { /* skip */ }
         }
       }
+
     } catch (e: unknown) {
       if (e instanceof Error && e.name === "AbortError") return;
       setMessages(prev => {
@@ -122,7 +157,6 @@ export default function AiChat({ symbol, interval, onClose }: Props) {
 
   return (
     <div className="ai-chat-panel">
-      {/* Header */}
       <div className="ai-chat-header">
         <div className="ai-chat-header-left">
           <div className="ai-chat-orb" />
@@ -134,7 +168,6 @@ export default function AiChat({ symbol, interval, onClose }: Props) {
         <button className="ai-chat-close" onClick={onClose}>✕</button>
       </div>
 
-      {/* Messages */}
       <div className="ai-chat-messages">
         {messages.map((msg, i) => (
           <div key={i} className={`ai-msg ai-msg-${msg.role}`}>
@@ -156,7 +189,6 @@ export default function AiChat({ symbol, interval, onClose }: Props) {
         <div ref={bottomRef} />
       </div>
 
-      {/* Input */}
       <div className="ai-chat-input-row">
         <input
           ref={inputRef}

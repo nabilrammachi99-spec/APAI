@@ -2,6 +2,10 @@ import { useEffect, useRef, useState, useCallback } from "react";
 import CandleChart from "./CandleChart";
 import AiChat from "./AiChat";
 import SignalsPage from "./SignalsPage";
+import AuthModal, { getStoredUser, clearUser } from "./AuthModal";
+import type { UserProfile } from "./AuthModal";
+import { t } from "./i18n";
+import type { Lang } from "./i18n";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface Candle { time: number; open: number; high: number; low: number; close: number; volume: number; }
@@ -62,7 +66,6 @@ function nudge(display: number | null, real: number | null, sym: string): number
   const pip = Math.pow(10, -dec);
   const diff = real - display;
   if (Math.abs(diff) < pip * 0.5) return real;
-  // move 10–30% of the gap plus tiny random noise
   const step = diff * (0.1 + Math.random() * 0.2) + (Math.random() - 0.5) * pip * 2;
   return display + step;
 }
@@ -81,6 +84,27 @@ export default function App() {
   const [aiInsight,   setAiInsight]   = useState<string | null>(null);
   const [aiLoading,   setAiLoading]   = useState(false);
 
+  // ── New: language + auth ────────────────────────────────────────────────
+  const [lang, setLang] = useState<Lang>(() => {
+    return (localStorage.getItem("tradeai_lang") as Lang | null) ?? "en";
+  });
+  const [user,      setUser]      = useState<UserProfile | null>(() => getStoredUser());
+  const [showAuth,  setShowAuth]  = useState(false);
+  const [showLangMenu, setShowLangMenu] = useState(false);
+
+  const changeLang = (l: Lang) => {
+    setLang(l);
+    localStorage.setItem("tradeai_lang", l);
+    setShowLangMenu(false);
+  };
+
+  const handleSignOut = () => {
+    clearUser();
+    setUser(null);
+  };
+
+  const isRtl = lang === "ar";
+
   const flashTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const candleAbort = useRef<AbortController | null>(null);
   const realPrices  = useRef<Record<string, number | null>>({});
@@ -91,7 +115,7 @@ export default function App() {
     return () => window.clearInterval(id);
   }, []);
 
-  // ── Tick simulation (300ms) — interpolates displayPrice toward real ─────────
+  // ── Tick simulation (280ms) ────────────────────────────────────────────────
   useEffect(() => {
     const id = window.setInterval(() => {
       setInstruments(prev => {
@@ -154,7 +178,6 @@ export default function App() {
     let alive = true;
     setLoading(true);
     setCandles([]);
-
     async function fetchCandles() {
       if (!alive) return;
       if (candleAbort.current) candleAbort.current.abort();
@@ -170,7 +193,6 @@ export default function App() {
         if (alive) setLoading(false);
       }
     }
-
     fetchCandles();
     const id = window.setInterval(fetchCandles, pollMs(activeTf));
     return () => { alive = false; window.clearInterval(id); if (candleAbort.current) candleAbort.current.abort(); };
@@ -207,17 +229,17 @@ export default function App() {
       const data = await res.json() as { analysis?: string; error?: string };
       if (!res.ok || data.error) {
         if (data.error === "quota_exceeded") {
-          setAiInsight("⚠ Gemini quota épuisé. Activez la facturation sur https://ai.google.dev ou utilisez une autre clé API.");
+          setAiInsight("⚠ Gemini quota exceeded — enable billing at https://ai.google.dev or use a new API key.");
         } else if (data.error === "invalid_key") {
-          setAiInsight("⚠ Clé Gemini invalide. Vérifiez votre clé API dans les Secrets.");
+          setAiInsight("⚠ Invalid Gemini API key — check GEMINI_API_KEY in Secrets.");
         } else {
-          setAiInsight("⚠ AI indisponible. Vérifiez votre clé GEMINI_API_KEY.");
+          setAiInsight("⚠ AI unavailable — check GEMINI_API_KEY.");
         }
         return;
       }
       setAiInsight(data.analysis ?? "");
     } catch {
-      setAiInsight("⚠ Erreur de connexion à l'API AI.");
+      setAiInsight("⚠ Connection error with AI API.");
     } finally {
       setAiLoading(false);
     }
@@ -233,37 +255,89 @@ export default function App() {
 
   if (showSignals) {
     return (
-      <SignalsPage
-        onClose={() => setShowSignals(false)}
-        onSelectSymbol={(sym, tf) => {
-          setSelected(sym);
-          setActiveTf(tf as TF);
-          setShowSignals(false);
-        }}
-      />
+      <>
+        <SignalsPage
+          onClose={() => setShowSignals(false)}
+          onSelectSymbol={(sym, tf) => {
+            setSelected(sym);
+            setActiveTf(tf as TF);
+            setShowSignals(false);
+          }}
+        />
+        {showAuth && (
+          <AuthModal lang={lang} onClose={() => setShowAuth(false)} onSignIn={u => { setUser(u); setShowAuth(false); }} />
+        )}
+      </>
     );
   }
 
   return (
-    <div className="terminal-root">
+    <div className={`terminal-root ${isRtl ? "rtl" : ""}`} dir={isRtl ? "rtl" : "ltr"}>
+
+      {/* ── Auth Modal ─────────────────────────────────────────────────────── */}
+      {showAuth && (
+        <AuthModal
+          lang={lang}
+          onClose={() => setShowAuth(false)}
+          onSignIn={u => { setUser(u); setShowAuth(false); }}
+        />
+      )}
+
       {/* ── Header ──────────────────────────────────────────────────────── */}
       <header className="t-header">
         <div className="t-header-left">
           <span className="t-logo">⬡</span>
           <div>
-            <div className="t-title">TRADING TERMINAL</div>
-            <div className="t-subtitle">REAL-TIME ANALYSIS · AI SIGNALS · PATTERN DETECTION</div>
+            <div className="t-title">{t(lang, "appTitle")}</div>
+            <div className="t-subtitle">{t(lang, "appSub")}</div>
           </div>
         </div>
         <div className="t-header-center">
           <button className="t-nav-btn t-nav-signals" onClick={() => setShowSignals(true)}>
             <span className="t-nav-dot" />
-            ACTIVE SIGNALS
+            {t(lang, "activeSignals")}
           </button>
         </div>
-        <div className="t-clock">{clock.toLocaleTimeString("en-US", { hour12: false })} UTC</div>
-        <div className="t-live-badge">
-          <span className="t-live-dot" /> LIVE
+
+        {/* Right side: clock + lang + auth */}
+        <div className="t-header-right">
+          <div className="t-clock">{clock.toLocaleTimeString("en-US", { hour12: false })} UTC</div>
+
+          {/* Language selector */}
+          <div className="lang-selector" style={{ position: "relative" }}>
+            <button
+              className="lang-btn"
+              onClick={() => setShowLangMenu(m => !m)}
+              title="Change language"
+            >
+              {lang === "en" ? "🇺🇸 EN" : lang === "fr" ? "🇫🇷 FR" : "🇸🇦 AR"}
+              <span style={{ marginLeft: 4, opacity: 0.5 }}>▾</span>
+            </button>
+            {showLangMenu && (
+              <div className="lang-menu">
+                <button className={`lang-option ${lang === "en" ? "lang-active" : ""}`} onClick={() => changeLang("en")}>🇺🇸 English</button>
+                <button className={`lang-option ${lang === "fr" ? "lang-active" : ""}`} onClick={() => changeLang("fr")}>🇫🇷 Français</button>
+                <button className={`lang-option ${lang === "ar" ? "lang-active" : ""}`} onClick={() => changeLang("ar")}>🇸🇦 العربية</button>
+              </div>
+            )}
+          </div>
+
+          {/* Auth / Profile */}
+          {user ? (
+            <div className="auth-profile-btn" title={user.email}>
+              <img src={user.picture} alt={user.name} className="auth-avatar" />
+              <span className="auth-name">{user.name.split(" ")[0]}</span>
+              <button className="auth-signout" onClick={handleSignOut} title={t(lang, "signOut")}>✕</button>
+            </div>
+          ) : (
+            <button className="auth-signin-btn" onClick={() => setShowAuth(true)}>
+              {t(lang, "signIn")}
+            </button>
+          )}
+
+          <div className="t-live-badge">
+            <span className="t-live-dot" /> LIVE
+          </div>
         </div>
       </header>
 
@@ -272,7 +346,7 @@ export default function App() {
 
         {/* ── Watchlist ─────────────────────────────────────────────────── */}
         <aside className="t-watchlist">
-          <div className="t-section-label">MARKET WATCH</div>
+          <div className="t-section-label">{t(lang, "marketWatch")}</div>
           {SYMBOLS.map(s => {
             const row = instruments[s.symbol];
             const isActive = s.symbol === selected;
@@ -333,7 +407,7 @@ export default function App() {
             <span style={{ color: "#38bdf8" }}>▬ EMA 9</span>
             <span style={{ color: "#f59e0b" }}>▬ EMA 21</span>
             <span style={{ color: "#a78bfa" }}>▬ EMA 50</span>
-            {loading && <span className="t-loading">Loading chart...</span>}
+            {loading && <span className="t-loading">{t(lang, "loading")}</span>}
             <div style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
               <button
                 className={`ai-insight-btn ${aiLoading ? "ai-insight-loading" : ""}`}
@@ -341,14 +415,14 @@ export default function App() {
                 disabled={aiLoading}
                 title="Get AI analysis of this chart"
               >
-                {aiLoading ? "⟳" : "⬡"} AI ANALYSIS
+                {aiLoading ? "⟳" : "⬡"} {t(lang, "aiAnalysis")}
               </button>
               <button
                 className="ai-chat-open-btn"
                 onClick={() => setShowChat(c => !c)}
                 title="Open AI Chat"
               >
-                💬 AI CHAT
+                💬 {t(lang, "aiChat")}
               </button>
             </div>
           </div>
@@ -375,7 +449,9 @@ export default function App() {
                 {ind?.rsi?.toFixed(1) ?? "—"}
               </span>
               {ind?.rsi != null && (
-                <span className="ind-tag">{ind.rsi < 30 ? "OVERSOLD" : ind.rsi > 70 ? "OVERBOUGHT" : "NEUTRAL"}</span>
+                <span className="ind-tag">
+                  {ind.rsi < 30 ? t(lang, "oversold") : ind.rsi > 70 ? t(lang, "overbought") : t(lang, "neutral")}
+                </span>
               )}
             </div>
             <div className="ind-sep" />
@@ -395,13 +471,13 @@ export default function App() {
             </div>
             <div className="ind-sep" />
             <div className="ind-item">
-              <span className="ind-label">EMA TREND</span>
+              <span className="ind-label">{t(lang, "emaTrend")}</span>
               {ind?.ema9 != null && ind?.ema21 != null && ind?.ema50 != null ? (
                 ind.ema9 > ind.ema21 && ind.ema21 > ind.ema50
-                  ? <span className="ind-tag val-green">▲ BULLISH</span>
+                  ? <span className="ind-tag val-green">▲ {t(lang, "bullish")}</span>
                   : ind.ema9 < ind.ema21 && ind.ema21 < ind.ema50
-                  ? <span className="ind-tag val-red">▼ BEARISH</span>
-                  : <span className="ind-tag">MIXED</span>
+                  ? <span className="ind-tag val-red">▼ {t(lang, "bearish")}</span>
+                  : <span className="ind-tag">{t(lang, "mixed")}</span>
               ) : <span className="ind-value">—</span>}
             </div>
           </div>
@@ -420,13 +496,13 @@ export default function App() {
         <aside className="t-analysis">
 
           {/* AI Signal */}
-          <div className="t-section-label">AI SIGNAL</div>
+          <div className="t-section-label">{t(lang, "aiSignal")}</div>
           <div className="signal-box" style={{ borderColor: sigColor }}>
             <div className="signal-direction" style={{ color: sigColor }}>
-              {sig === "BUY" ? "▲ BUY" : sig === "SELL" ? "▼ SELL" : "◆ HOLD"}
+              {sig === "BUY" ? `▲ ${t(lang, "buy")}` : sig === "SELL" ? `▼ ${t(lang, "sell")}` : `◆ ${t(lang, "hold")}`}
             </div>
             <div className="signal-sym">{selInst.display} · {activeTf.toUpperCase()}</div>
-            <div className="signal-conf-label">AI CONFIDENCE</div>
+            <div className="signal-conf-label">{t(lang, "confidence")}</div>
             <div className="signal-conf-bar-track">
               <div className="signal-conf-bar-fill" style={{ width: `${conf}%`, background: sigColor }} />
             </div>
@@ -435,13 +511,13 @@ export default function App() {
 
           {/* Patterns */}
           <div className="t-section-label" style={{ marginTop: 14 }}>
-            DETECTED PATTERNS {analysis ? `(${analysis.patterns.length})` : ""}
+            {t(lang, "detectedPatterns")} {analysis ? `(${analysis.patterns.length})` : ""}
           </div>
           <div className="pattern-list">
             {analysis === null ? (
-              <div className="no-data">Analyzing chart…</div>
+              <div className="no-data">{t(lang, "analyzing")}</div>
             ) : analysis.patterns.length === 0 ? (
-              <div className="no-data">No patterns detected on this bar</div>
+              <div className="no-data">{t(lang, "noPatterns")}</div>
             ) : (
               analysis.patterns.map((p, i) => (
                 <div key={`${p.name}-${i}`} className={`pattern-row pattern-${p.type}`}>
@@ -458,14 +534,16 @@ export default function App() {
           {/* Orders / TP / SL */}
           {analysis && sig !== "HOLD" && (
             <>
-              <div className="t-section-label" style={{ marginTop: 14 }}>TRADE ORDER</div>
+              <div className="t-section-label" style={{ marginTop: 14 }}>{t(lang, "tradeOrder")}</div>
               <div className="order-box">
                 <div className="order-row">
-                  <span className="order-label">DIRECTION</span>
-                  <span className="order-val" style={{ color: sigColor, fontWeight: 700 }}>{sig}</span>
+                  <span className="order-label">{t(lang, "direction")}</span>
+                  <span className="order-val" style={{ color: sigColor, fontWeight: 700 }}>
+                    {sig === "BUY" ? t(lang, "buy") : t(lang, "sell")}
+                  </span>
                 </div>
                 <div className="order-row">
-                  <span className="order-label">ENTRY</span>
+                  <span className="order-label">{t(lang, "entry")}</span>
                   <span className="order-val">{fmt(analysis.entryPrice, selected)}</span>
                 </div>
                 <div className="order-divider" />
@@ -481,7 +559,7 @@ export default function App() {
                 })}
                 <div className="order-divider" />
                 <div className="order-row">
-                  <span className="order-label sl-label">STOP LOSS</span>
+                  <span className="order-label sl-label">{t(lang, "stopLoss")}</span>
                   <span className="order-val sl-val">{fmt(analysis.stopLoss, selected)}</span>
                   <span className="order-pct sl-pct">
                     {(((analysis.stopLoss - analysis.entryPrice) / analysis.entryPrice) * 100).toFixed(2)}%
@@ -492,7 +570,7 @@ export default function App() {
                   const risk   = Math.abs(analysis.stopLoss - analysis.entryPrice);
                   return (
                     <div className="order-rr">
-                      <span>Risk / Reward</span>
+                      <span>{t(lang, "riskReward")}</span>
                       <span className="rr-val">1:{risk > 0 ? (reward / risk).toFixed(1) : "—"}</span>
                     </div>
                   );
@@ -502,7 +580,7 @@ export default function App() {
           )}
 
           {/* Indicators grid */}
-          <div className="t-section-label" style={{ marginTop: 14 }}>INDICATORS</div>
+          <div className="t-section-label" style={{ marginTop: 14 }}>{t(lang, "indicators")}</div>
           <div className="ind-grid">
             {(["ema9", "ema21", "ema50", "ema200"] as const).map(key => (
               <div key={key} className="ind-grid-item">
