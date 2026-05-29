@@ -191,18 +191,24 @@ export default function CandleChart({ candles, symbol, interval }: Props) {
     syncRange(rsi, main, macd);
     syncRange(macd, main, rsi);
 
-    // ── Sync crosshair ───────────────────────────────────────────────────────
-    const charts = [main, rsi, macd];
-    charts.forEach(src => {
+    // ── Sync crosshair (use stored refs — chart.series() not in v5) ──────────
+    const chartSeriesPairs: [IChartApi, ISeriesApi<"Candlestick"> | ISeriesApi<"Line"> | ISeriesApi<"Histogram">][] = [
+      [main, candleSeriesRef.current!],
+      [rsi,  rsiLineRef.current!],
+      [macd, macdHistRef.current!],
+    ];
+    chartSeriesPairs.forEach(([src, _]) => {
       src.subscribeCrosshairMove(param => {
         if (!param.time) return;
-        for (const tgt of charts) {
-          if (tgt !== src) {
-            tgt.setCrosshairPosition(
-              param.seriesData.values().next().value?.value ?? 0,
-              param.time,
-              tgt.series()[0] as ISeriesApi<"Line">,
-            );
+        for (const [tgt, tgtSeries] of chartSeriesPairs) {
+          if (tgt !== src && tgtSeries) {
+            try {
+              tgt.setCrosshairPosition(
+                (param.seriesData.values().next().value as { value?: number } | undefined)?.value ?? 0,
+                param.time,
+                tgtSeries as ISeriesApi<"Line">,
+              );
+            } catch { /* ignore if series not yet ready */ }
           }
         }
       });
