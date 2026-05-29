@@ -3,11 +3,13 @@ import {
   createChart,
   CandlestickSeries,
   LineSeries,
+  AreaSeries,
   HistogramSeries,
   type IChartApi,
   type ISeriesApi,
   type CandlestickSeriesOptions,
   type LineSeriesOptions,
+  type AreaSeriesOptions,
   type HistogramSeriesOptions,
   type Time,
   type LogicalRange,
@@ -16,7 +18,15 @@ import {
 interface Candle {
   time: number; open: number; high: number; low: number; close: number; volume: number;
 }
-interface Props { candles: Candle[]; symbol: string; interval: string; }
+
+export type ChartType = "candlestick" | "heikin-ashi" | "line" | "area";
+
+interface Props {
+  candles: Candle[];
+  symbol: string;
+  interval: string;
+  chartType?: ChartType;
+}
 
 // ── Indicator math ────────────────────────────────────────────────────────────
 function ema(values: number[], period: number): (number | null)[] {
@@ -62,7 +72,6 @@ function computeMACD(closes: number[]): {
   const macd: (number | null)[] = closes.map((_, i) =>
     ema12[i] !== null && ema26[i] !== null ? ema12[i]! - ema26[i]! : null
   );
-  // EMA9 of MACD (only over non-null values)
   const macdNonNull = macd.map(v => v ?? 0);
   const sig9 = ema(macdNonNull, 9);
   const firstMacdIdx = macd.findIndex(v => v !== null);
@@ -71,8 +80,24 @@ function computeMACD(closes: number[]): {
   return { macd, signal, hist };
 }
 
+// Heikin Ashi transformation
+function toHeikinAshi(candles: Candle[]): Candle[] {
+  const ha: Candle[] = [];
+  for (let i = 0; i < candles.length; i++) {
+    const c = candles[i];
+    const haClose = (c.open + c.high + c.low + c.close) / 4;
+    const haOpen = i === 0
+      ? (c.open + c.close) / 2
+      : (ha[i - 1].open + ha[i - 1].close) / 2;
+    const haHigh = Math.max(c.high, haOpen, haClose);
+    const haLow = Math.min(c.low, haOpen, haClose);
+    ha.push({ time: c.time, open: haOpen, high: haHigh, low: haLow, close: haClose, volume: c.volume });
+  }
+  return ha;
+}
+
 // ── Chart component ───────────────────────────────────────────────────────────
-export default function CandleChart({ candles, symbol, interval }: Props) {
+export default function CandleChart({ candles, symbol, interval, chartType = "candlestick" }: Props) {
   const mainRef = useRef<HTMLDivElement>(null);
   const rsiRef  = useRef<HTMLDivElement>(null);
   const macdRef = useRef<HTMLDivElement>(null);
@@ -83,9 +108,12 @@ export default function CandleChart({ candles, symbol, interval }: Props) {
   const syncingRef     = useRef(false);
 
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
+  const lineSeriesRef   = useRef<ISeriesApi<"Line"> | null>(null);
+  const areaSeriesRef   = useRef<ISeriesApi<"Area"> | null>(null);
   const ema9Ref         = useRef<ISeriesApi<"Line"> | null>(null);
   const ema21Ref        = useRef<ISeriesApi<"Line"> | null>(null);
   const ema50Ref        = useRef<ISeriesApi<"Line"> | null>(null);
+  const ema200Ref       = useRef<ISeriesApi<"Line"> | null>(null);
   const volRef          = useRef<ISeriesApi<"Histogram"> | null>(null);
   const rsiLineRef      = useRef<ISeriesApi<"Line"> | null>(null);
   const rsiOBRef        = useRef<ISeriesApi<"Line"> | null>(null);
@@ -117,20 +145,34 @@ export default function CandleChart({ candles, symbol, interval }: Props) {
     });
     mainChartRef.current = main;
 
+    // Candlestick series (used for candlestick + heikin-ashi)
     candleSeriesRef.current = main.addSeries(CandlestickSeries, {
       upColor: "#00e676", downColor: "#f44336",
       borderVisible: false,
       wickUpColor: "#00e676", wickDownColor: "#f44336",
     } as CandlestickSeriesOptions);
 
+    // Line series (used for "line" type)
+    lineSeriesRef.current = main.addSeries(LineSeries, {
+      color: "#38bdf8", lineWidth: 2,
+      priceLineVisible: true, lastValueVisible: true,
+    } as LineSeriesOptions);
+
+    // Area series (used for "area" type)
+    areaSeriesRef.current = main.addSeries(AreaSeries, {
+      lineColor: "#38bdf8", topColor: "#38bdf820", bottomColor: "#38bdf800",
+      lineWidth: 2, priceLineVisible: true, lastValueVisible: true,
+    } as AreaSeriesOptions);
+
     volRef.current = main.addSeries(HistogramSeries, {
       color: "#1e3a5f", priceFormat: { type: "volume" }, priceScaleId: "vol",
     } as HistogramSeriesOptions);
     main.priceScale("vol").applyOptions({ scaleMargins: { top: 0.78, bottom: 0 } });
 
-    ema9Ref.current  = main.addSeries(LineSeries, { color: "#38bdf8", lineWidth: 1, priceLineVisible: false, lastValueVisible: false } as LineSeriesOptions);
-    ema21Ref.current = main.addSeries(LineSeries, { color: "#f59e0b", lineWidth: 1, priceLineVisible: false, lastValueVisible: false } as LineSeriesOptions);
-    ema50Ref.current = main.addSeries(LineSeries, { color: "#a78bfa", lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false } as LineSeriesOptions);
+    ema9Ref.current   = main.addSeries(LineSeries, { color: "#38bdf8", lineWidth: 1, priceLineVisible: false, lastValueVisible: false } as LineSeriesOptions);
+    ema21Ref.current  = main.addSeries(LineSeries, { color: "#f59e0b", lineWidth: 1, priceLineVisible: false, lastValueVisible: false } as LineSeriesOptions);
+    ema50Ref.current  = main.addSeries(LineSeries, { color: "#a78bfa", lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false } as LineSeriesOptions);
+    ema200Ref.current = main.addSeries(LineSeries, { color: "#ef4444", lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false } as LineSeriesOptions);
 
     // RSI chart
     const rsi = createChart(rsiRef.current, {
@@ -149,7 +191,6 @@ export default function CandleChart({ candles, symbol, interval }: Props) {
       priceFormat: { type: "price", precision: 2, minMove: 0.01 },
     } as LineSeriesOptions);
 
-    // OB/OS reference lines via empty series with price lines
     rsiOBRef.current = rsi.addSeries(LineSeries, {
       color: "#f4433640", lineWidth: 1, priceLineVisible: false, lastValueVisible: false, lineStyle: 2,
     } as LineSeriesOptions);
@@ -191,7 +232,7 @@ export default function CandleChart({ candles, symbol, interval }: Props) {
     syncRange(rsi, main, macd);
     syncRange(macd, main, rsi);
 
-    // ── Sync crosshair (use stored refs — chart.series() not in v5) ──────────
+    // ── Sync crosshair ───────────────────────────────────────────────────────
     const chartSeriesPairs: [IChartApi, ISeriesApi<"Candlestick"> | ISeriesApi<"Line"> | ISeriesApi<"Histogram">][] = [
       [main, candleSeriesRef.current!],
       [rsi,  rsiLineRef.current!],
@@ -208,7 +249,7 @@ export default function CandleChart({ candles, symbol, interval }: Props) {
                 param.time,
                 tgtSeries as ISeriesApi<"Line">,
               );
-            } catch { /* ignore if series not yet ready */ }
+            } catch { /* ignore */ }
           }
         }
       });
@@ -229,15 +270,16 @@ export default function CandleChart({ candles, symbol, interval }: Props) {
       obs.disconnect();
       main.remove(); rsi.remove(); macd.remove();
       mainChartRef.current = rsiChartRef.current = macdChartRef.current = null;
-      candleSeriesRef.current = null; ema9Ref.current = null;
-      ema21Ref.current = null; ema50Ref.current = null; volRef.current = null;
+      candleSeriesRef.current = null; lineSeriesRef.current = null; areaSeriesRef.current = null;
+      ema9Ref.current = null; ema21Ref.current = null; ema50Ref.current = null; ema200Ref.current = null;
+      volRef.current = null;
       rsiLineRef.current = null; rsiOBRef.current = null; rsiOSRef.current = null;
       macdLineRef.current = null; macdSigRef.current = null; macdHistRef.current = null;
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // ── Push data when candles change ─────────────────────────────────────────
+  // ── Push data when candles / chartType change ──────────────────────────────
   useEffect(() => {
     if (!candleSeriesRef.current || candles.length === 0) return;
 
@@ -247,30 +289,50 @@ export default function CandleChart({ candles, symbol, interval }: Props) {
     const times  = unique.map(c => c.time as Time);
     const closes = unique.map(c => c.close);
 
-    // Main candles
-    candleSeriesRef.current.setData(
-      unique.map(c => ({ time: c.time as Time, open: c.open, high: c.high, low: c.low, close: c.close }))
-    );
+    const toLine = (vals: (number | null)[]) =>
+      vals.map((v, i) => ({ time: times[i], value: v ?? undefined }))
+        .filter((d): d is { time: Time; value: number } => d.value !== undefined);
+
+    // ── Choose what to show based on chartType ─────────────────────────────
+    const isCandle = chartType === "candlestick" || chartType === "heikin-ashi";
+    const isLine   = chartType === "line";
+    const isArea   = chartType === "area";
+
+    // Apply Heikin Ashi transformation if needed
+    const displayCandles = chartType === "heikin-ashi" ? toHeikinAshi(unique) : unique;
+
+    if (isCandle) {
+      candleSeriesRef.current?.setData(
+        displayCandles.map(c => ({ time: c.time as Time, open: c.open, high: c.high, low: c.low, close: c.close }))
+      );
+      lineSeriesRef.current?.setData([]);
+      areaSeriesRef.current?.setData([]);
+    } else if (isLine) {
+      candleSeriesRef.current?.setData([]);
+      areaSeriesRef.current?.setData([]);
+      lineSeriesRef.current?.setData(toLine(closes));
+    } else if (isArea) {
+      candleSeriesRef.current?.setData([]);
+      lineSeriesRef.current?.setData([]);
+      areaSeriesRef.current?.setData(unique.map(c => ({ time: c.time as Time, value: c.close })));
+    }
+
+    // Volume (always show)
     volRef.current?.setData(
       unique.map(c => ({ time: c.time as Time, value: c.volume, color: c.close >= c.open ? "#1e4a3f" : "#4a1e1e" }))
     );
 
     // EMAs
-    const toLine = (vals: (number | null)[]) =>
-      vals.map((v, i) => ({ time: times[i], value: v ?? undefined }))
-        .filter((d): d is { time: Time; value: number } => d.value !== undefined);
-
     ema9Ref.current?.setData(toLine(ema(closes, 9)));
     ema21Ref.current?.setData(toLine(ema(closes, 21)));
     ema50Ref.current?.setData(toLine(ema(closes, 50)));
+    ema200Ref.current?.setData(toLine(ema(closes, 200)));
 
     // RSI
     const rsiVals = computeRSI(closes, 14);
     rsiLineRef.current?.setData(toLine(rsiVals));
-    // OB/OS dashed reference lines anchor the visible range near 0–100
     rsiOBRef.current?.setData(times.map(t => ({ time: t, value: 70 })));
     rsiOSRef.current?.setData(times.map(t => ({ time: t, value: 30 })));
-    // Add hidden anchors at 0 and 100 to keep scale readable
     rsiChartRef.current?.priceScale("right").applyOptions({ autoScale: true });
 
     // MACD
@@ -283,7 +345,7 @@ export default function CandleChart({ candles, symbol, interval }: Props) {
     );
 
     mainChartRef.current?.timeScale().fitContent();
-  }, [candles, symbol, interval]);
+  }, [candles, symbol, interval, chartType]);
 
   return (
     <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column" }}>

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, useCallback } from "react";
-import CandleChart from "./CandleChart";
+import CandleChart, { type ChartType } from "./CandleChart";
 import AiChat from "./AiChat";
 import SignalsPage from "./SignalsPage";
 import AuthModal, { getStoredUser, clearUser } from "./AuthModal";
 import type { UserProfile } from "./AuthModal";
+import TickerBar from "./TickerBar";
 import { t } from "./i18n";
 import type { Lang } from "./i18n";
 
@@ -12,27 +13,52 @@ interface Candle { time: number; open: number; high: number; low: number; close:
 interface PatternResult { name: string; type: "bullish" | "bearish" | "neutral"; reliability: number; description: string; }
 interface IndicatorValues { rsi: number | null; ema9: number | null; ema21: number | null; ema50: number | null; ema200: number | null; macdLine: number | null; macdSignal: number | null; macdHist: number | null; atr: number | null; }
 interface Analysis { symbol: string; interval: string; patterns: PatternResult[]; indicators: IndicatorValues; signal: "BUY" | "SELL" | "HOLD"; confidence: number; takeProfit: number[]; stopLoss: number; entryPrice: number; }
-type Category = "crypto" | "forex" | "metals";
+type Category = "crypto" | "forex" | "metals" | "stock" | "index";
 type Flash = "up" | "down" | null;
 interface Instrument { symbol: string; display: string; category: Category; price: number | null; displayPrice: number | null; changePct: number | null; flash: Flash; }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 const SYMBOLS: Pick<Instrument, "symbol" | "display" | "category">[] = [
-  { symbol: "XAUUSD", display: "XAU/USD", category: "metals" },
-  { symbol: "XAGUSD", display: "XAG/USD", category: "metals" },
-  { symbol: "BTCUSD", display: "BTC/USD", category: "crypto" },
-  { symbol: "ETHUSD", display: "ETH/USD", category: "crypto" },
-  { symbol: "EURUSD", display: "EUR/USD", category: "forex"  },
-  { symbol: "GBPUSD", display: "GBP/USD", category: "forex"  },
-  { symbol: "USDJPY", display: "USD/JPY", category: "forex"  },
-  { symbol: "USDCAD", display: "USD/CAD", category: "forex"  },
+  // Crypto
+  { symbol: "BTCUSD",  display: "BTC/USD",  category: "crypto" },
+  { symbol: "ETHUSD",  display: "ETH/USD",  category: "crypto" },
+  // Metals
+  { symbol: "XAUUSD",  display: "XAU/USD",  category: "metals" },
+  { symbol: "XAGUSD",  display: "XAG/USD",  category: "metals" },
+  // Stocks
+  { symbol: "AAPL",    display: "AAPL",     category: "stock"  },
+  { symbol: "MSFT",    display: "MSFT",     category: "stock"  },
+  { symbol: "TSLA",    display: "TSLA",     category: "stock"  },
+  { symbol: "NVDA",    display: "NVDA",     category: "stock"  },
+  { symbol: "AMZN",    display: "AMZN",     category: "stock"  },
+  // Indices
+  { symbol: "SPY",     display: "SPY",      category: "index"  },
+  { symbol: "QQQ",     display: "QQQ",      category: "index"  },
+  // Forex
+  { symbol: "EURUSD",  display: "EUR/USD",  category: "forex"  },
+  { symbol: "GBPUSD",  display: "GBP/USD",  category: "forex"  },
+  { symbol: "USDJPY",  display: "USD/JPY",  category: "forex"  },
+  { symbol: "USDCAD",  display: "USD/CAD",  category: "forex"  },
 ];
 
-const TIMEFRAMES = ["1m", "5m", "15m", "1h", "4h", "1d"] as const;
+const TIMEFRAMES = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "1d", "1w"] as const;
 type TF = typeof TIMEFRAMES[number];
 
-const CAT_COLOR: Record<Category, string> = { crypto: "#f59e0b", forex: "#38bdf8", metals: "#fbbf24" };
-const CAT_LABEL: Record<Category, string> = { crypto: "CRYPTO", forex: "FX", metals: "METAL" };
+const CHART_TYPES: { value: ChartType; label: string }[] = [
+  { value: "candlestick",  label: "Candles" },
+  { value: "heikin-ashi",  label: "HA"      },
+  { value: "line",         label: "Line"    },
+  { value: "area",         label: "Area"    },
+];
+
+const CAT_COLOR: Record<Category, string> = {
+  crypto: "#f59e0b", forex: "#38bdf8", metals: "#fbbf24",
+  stock: "#34d399", index: "#a78bfa",
+};
+const CAT_LABEL: Record<Category, string> = {
+  crypto: "CRYPTO", forex: "FX", metals: "METAL",
+  stock: "STOCK", index: "INDEX",
+};
 
 function getDecimals(sym: string): number {
   if (sym === "USDJPY") return 3;
@@ -40,6 +66,7 @@ function getDecimals(sym: string): number {
   if (sym === "ETHUSD") return 2;
   if (sym === "XAUUSD") return 2;
   if (sym === "XAGUSD") return 3;
+  if (["AAPL","MSFT","TSLA","NVDA","AMZN","SPY","QQQ"].includes(sym)) return 2;
   return 5;
 }
 function fmt(p: number | null, sym: string): string {
@@ -50,7 +77,7 @@ function fmtPct(p: number | null): string {
   return `${p >= 0 ? "+" : ""}${p.toFixed(2)}%`;
 }
 function pollMs(selectedTf: TF): number {
-  return selectedTf === "1m" ? 8000 : selectedTf === "5m" ? 15000 : selectedTf === "15m" ? 30000 : selectedTf === "1h" ? 45000 : 60000;
+  return selectedTf === "1m" ? 8000 : selectedTf === "3m" ? 12000 : selectedTf === "5m" ? 15000 : selectedTf === "15m" ? 30000 : selectedTf === "1h" ? 45000 : 60000;
 }
 function makeInitial(): Record<string, Instrument> {
   const m: Record<string, Instrument> = {};
@@ -58,7 +85,6 @@ function makeInitial(): Record<string, Instrument> {
   return m;
 }
 
-// Tick simulation: nudge displayPrice toward real price in small random steps
 function nudge(display: number | null, real: number | null, sym: string): number | null {
   if (real === null) return display;
   if (display === null) return real;
@@ -69,6 +95,9 @@ function nudge(display: number | null, real: number | null, sym: string): number
   const step = diff * (0.1 + Math.random() * 0.2) + (Math.random() - 0.5) * pip * 2;
   return display + step;
 }
+
+// ─── Mobile detect ────────────────────────────────────────────────────────────
+type MobileTab = "chart" | "analysis" | "chat" | "signals";
 
 // ─── App ─────────────────────────────────────────────────────────────────────
 export default function App() {
@@ -83,13 +112,15 @@ export default function App() {
   const [showSignals, setShowSignals] = useState(false);
   const [aiInsight,   setAiInsight]   = useState<string | null>(null);
   const [aiLoading,   setAiLoading]   = useState(false);
+  const [chartType,   setChartType]   = useState<ChartType>("candlestick");
+  const [mobileTab,   setMobileTab]   = useState<MobileTab>("chart");
+  const [isMobile,    setIsMobile]    = useState(() => window.innerWidth <= 768);
 
-  // ── New: language + auth ────────────────────────────────────────────────
   const [lang, setLang] = useState<Lang>(() => {
     return (localStorage.getItem("tradeai_lang") as Lang | null) ?? "en";
   });
-  const [user,      setUser]      = useState<UserProfile | null>(() => getStoredUser());
-  const [showAuth,  setShowAuth]  = useState(false);
+  const [user,         setUser]         = useState<UserProfile | null>(() => getStoredUser());
+  const [showAuth,     setShowAuth]     = useState(false);
   const [showLangMenu, setShowLangMenu] = useState(false);
 
   const changeLang = (l: Lang) => {
@@ -98,16 +129,20 @@ export default function App() {
     setShowLangMenu(false);
   };
 
-  const handleSignOut = () => {
-    clearUser();
-    setUser(null);
-  };
+  const handleSignOut = () => { clearUser(); setUser(null); };
 
   const isRtl = lang === "ar";
 
   const flashTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const candleAbort = useRef<AbortController | null>(null);
   const realPrices  = useRef<Record<string, number | null>>({});
+
+  // ── Mobile resize ──────────────────────────────────────────────────────────
+  useEffect(() => {
+    const handler = () => setIsMobile(window.innerWidth <= 768);
+    window.addEventListener("resize", handler);
+    return () => window.removeEventListener("resize", handler);
+  }, []);
 
   // ── Clock ──────────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -229,11 +264,11 @@ export default function App() {
       const data = await res.json() as { analysis?: string; error?: string };
       if (!res.ok || data.error) {
         if (data.error === "quota_exceeded") {
-          setAiInsight("⚠ Gemini quota exceeded — enable billing at https://ai.google.dev or use a new API key.");
+          setAiInsight("⚠ AI quota exceeded — check API key configuration.");
         } else if (data.error === "invalid_key") {
-          setAiInsight("⚠ Invalid Gemini API key — check GEMINI_API_KEY in Secrets.");
+          setAiInsight("⚠ Invalid AI API key — check server configuration.");
         } else {
-          setAiInsight("⚠ AI unavailable — check GEMINI_API_KEY.");
+          setAiInsight("⚠ AI unavailable — check server configuration.");
         }
         return;
       }
@@ -253,6 +288,19 @@ export default function App() {
   const ind      = analysis?.indicators;
   const selRow   = instruments[selected];
 
+  // ── Ticker bar items ───────────────────────────────────────────────────────
+  const tickerItems = SYMBOLS.map(s => ({
+    symbol: s.symbol,
+    display: s.display,
+    price: instruments[s.symbol]?.displayPrice ?? instruments[s.symbol]?.price ?? null,
+    changePct: instruments[s.symbol]?.changePct ?? null,
+  }));
+
+  const handleSelectFromTicker = (sym: string) => {
+    setSelected(sym);
+    if (isMobile) setMobileTab("chart");
+  };
+
   if (showSignals) {
     return (
       <>
@@ -271,10 +319,255 @@ export default function App() {
     );
   }
 
+  // ── Chart + TF bar (shared between desktop and mobile chart tab) ──────────
+  const chartPanel = (
+    <main className="t-chart-area" style={{ position: "relative" }}>
+      {/* Chart header */}
+      <div className="t-chart-header">
+        <div className="t-chart-symbol-info">
+          <span className="t-chart-sym">{selInst.display}</span>
+          <span className="t-chart-cat" style={{ color: CAT_COLOR[selInst.category] }}>{CAT_LABEL[selInst.category]}</span>
+          <span className="t-chart-price">{fmt(selRow?.displayPrice ?? selRow?.price ?? null, selected)}</span>
+          {selRow?.changePct !== null && selRow?.changePct !== undefined && (
+            <span className={`t-chart-change ${selRow.changePct >= 0 ? "pct-up" : "pct-down"}`}>
+              {fmtPct(selRow.changePct)}
+            </span>
+          )}
+        </div>
+        <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+          {/* Chart type switcher */}
+          <div className="chart-type-bar">
+            {CHART_TYPES.map(ct => (
+              <button
+                key={ct.value}
+                className={`chart-type-btn ${chartType === ct.value ? "chart-type-active" : ""}`}
+                onClick={() => setChartType(ct.value)}
+              >
+                {ct.label}
+              </button>
+            ))}
+          </div>
+          {/* Timeframe bar */}
+          <div className="t-tf-bar">
+            {TIMEFRAMES.map(frame => (
+              <button
+                key={frame}
+                className={`t-tf-btn ${frame === activeTf ? "active" : ""}`}
+                onClick={() => setActiveTf(frame)}
+              >
+                {frame.toUpperCase()}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* EMA legend + AI button */}
+      <div className="t-ema-legend">
+        <span style={{ color: "#38bdf8" }}>▬ EMA 9</span>
+        <span style={{ color: "#f59e0b" }}>▬ EMA 21</span>
+        <span style={{ color: "#a78bfa" }}>▬ EMA 50</span>
+        <span style={{ color: "#ef4444" }}>▬ EMA 200</span>
+        {loading && <span className="t-loading">{t(lang, "loading")}</span>}
+        <div style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
+          <button
+            className={`ai-insight-btn ${aiLoading ? "ai-insight-loading" : ""}`}
+            onClick={fetchAiInsight}
+            disabled={aiLoading}
+            title="Get AI analysis of this chart"
+          >
+            {aiLoading ? "⟳" : "⬡"} {t(lang, "aiAnalysis")}
+          </button>
+          <button
+            className="ai-chat-open-btn"
+            onClick={() => isMobile ? setMobileTab("chat") : setShowChat(c => !c)}
+            title="Open AI Chat"
+          >
+            💬 {t(lang, "aiChat")}
+          </button>
+        </div>
+      </div>
+
+      {/* AI Insight banner */}
+      {aiInsight && (
+        <div className="ai-insight-banner">
+          <div className="ai-insight-icon">⬡</div>
+          <div className="ai-insight-text">{aiInsight}</div>
+          <button className="ai-insight-dismiss" onClick={() => setAiInsight(null)}>✕</button>
+        </div>
+      )}
+
+      {/* Chart */}
+      <div className="t-chart-container">
+        <CandleChart candles={candles} symbol={selected} interval={activeTf} chartType={chartType} />
+      </div>
+
+      {/* Indicator bar */}
+      <div className="t-indicator-bar">
+        <div className="ind-item">
+          <span className="ind-label">RSI 14</span>
+          <span className={`ind-value ${ind?.rsi != null ? (ind.rsi < 30 ? "val-green" : ind.rsi > 70 ? "val-red" : "val-white") : ""}`}>
+            {ind?.rsi?.toFixed(1) ?? "—"}
+          </span>
+          {ind?.rsi != null && (
+            <span className="ind-tag">
+              {ind.rsi < 30 ? t(lang, "oversold") : ind.rsi > 70 ? t(lang, "overbought") : t(lang, "neutral")}
+            </span>
+          )}
+        </div>
+        <div className="ind-sep" />
+        <div className="ind-item">
+          <span className="ind-label">MACD</span>
+          <span className={`ind-value ${ind?.macdHist != null ? (ind.macdHist > 0 ? "val-green" : "val-red") : ""}`}>
+            {ind?.macdLine?.toFixed(4) ?? "—"}
+          </span>
+          {ind?.macdHist != null && (
+            <span className="ind-tag">{ind.macdHist > 0 ? "▲ BULL" : "▼ BEAR"}</span>
+          )}
+        </div>
+        <div className="ind-sep" />
+        <div className="ind-item">
+          <span className="ind-label">ATR</span>
+          <span className="ind-value val-white">{ind?.atr?.toFixed(4) ?? "—"}</span>
+        </div>
+        <div className="ind-sep" />
+        <div className="ind-item">
+          <span className="ind-label">{t(lang, "emaTrend")}</span>
+          {ind?.ema9 != null && ind?.ema21 != null && ind?.ema50 != null ? (
+            ind.ema9 > ind.ema21 && ind.ema21 > ind.ema50
+              ? <span className="ind-tag val-green">▲ {t(lang, "bullish")}</span>
+              : ind.ema9 < ind.ema21 && ind.ema21 < ind.ema50
+              ? <span className="ind-tag val-red">▼ {t(lang, "bearish")}</span>
+              : <span className="ind-tag">{t(lang, "mixed")}</span>
+          ) : <span className="ind-value">—</span>}
+        </div>
+      </div>
+
+      {/* AI Chat floating panel (desktop only) */}
+      {showChat && !isMobile && (
+        <AiChat
+          symbol={selected}
+          interval={activeTf}
+          onClose={() => setShowChat(false)}
+        />
+      )}
+    </main>
+  );
+
+  // ── Analysis panel content ─────────────────────────────────────────────────
+  const analysisPanel = (
+    <aside className="t-analysis">
+      <div className="t-section-label">{t(lang, "aiSignal")}</div>
+      <div className="signal-box" style={{ borderColor: sigColor }}>
+        <div className="signal-direction" style={{ color: sigColor }}>
+          {sig === "BUY" ? `▲ ${t(lang, "buy")}` : sig === "SELL" ? `▼ ${t(lang, "sell")}` : `◆ ${t(lang, "hold")}`}
+        </div>
+        <div className="signal-sym">{selInst.display} · {activeTf.toUpperCase()}</div>
+        <div className="signal-conf-label">{t(lang, "confidence")}</div>
+        <div className="signal-conf-bar-track">
+          <div className="signal-conf-bar-fill" style={{ width: `${conf}%`, background: sigColor }} />
+        </div>
+        <div className="signal-conf-pct" style={{ color: sigColor }}>{conf}%</div>
+      </div>
+
+      <div className="t-section-label" style={{ marginTop: 14 }}>
+        {t(lang, "detectedPatterns")} {analysis ? `(${analysis.patterns.length})` : ""}
+      </div>
+      <div className="pattern-list">
+        {analysis === null ? (
+          <div className="no-data">{t(lang, "analyzing")}</div>
+        ) : analysis.patterns.length === 0 ? (
+          <div className="no-data">{t(lang, "noPatterns")}</div>
+        ) : (
+          analysis.patterns.map((p, i) => (
+            <div key={`${p.name}-${i}`} className={`pattern-row pattern-${p.type}`}>
+              <div className="pattern-top">
+                <span className="pattern-name">{p.name}</span>
+                <span className="pattern-rel">{p.reliability}%</span>
+              </div>
+              <div className="pattern-desc">{p.description}</div>
+            </div>
+          ))
+        )}
+      </div>
+
+      {analysis && sig !== "HOLD" && (
+        <>
+          <div className="t-section-label" style={{ marginTop: 14 }}>{t(lang, "tradeOrder")}</div>
+          <div className="order-box">
+            <div className="order-row">
+              <span className="order-label">{t(lang, "direction")}</span>
+              <span className="order-val" style={{ color: sigColor, fontWeight: 700 }}>
+                {sig === "BUY" ? t(lang, "buy") : t(lang, "sell")}
+              </span>
+            </div>
+            <div className="order-row">
+              <span className="order-label">{t(lang, "entry")}</span>
+              <span className="order-val">{fmt(analysis.entryPrice, selected)}</span>
+            </div>
+            <div className="order-divider" />
+            {analysis.takeProfit.map((tp, i) => {
+              const pct = ((tp - analysis.entryPrice) / analysis.entryPrice) * 100;
+              return (
+                <div key={i} className="order-row">
+                  <span className="order-label tp-label">TP{i + 1}</span>
+                  <span className="order-val tp-val">{fmt(tp, selected)}</span>
+                  <span className="order-pct tp-pct">{pct >= 0 ? "+" : ""}{pct.toFixed(2)}%</span>
+                </div>
+              );
+            })}
+            <div className="order-divider" />
+            <div className="order-row">
+              <span className="order-label sl-label">{t(lang, "stopLoss")}</span>
+              <span className="order-val sl-val">{fmt(analysis.stopLoss, selected)}</span>
+              <span className="order-pct sl-pct">
+                {(((analysis.stopLoss - analysis.entryPrice) / analysis.entryPrice) * 100).toFixed(2)}%
+              </span>
+            </div>
+            {analysis.takeProfit[1] != null && (() => {
+              const reward = Math.abs(analysis.takeProfit[1] - analysis.entryPrice);
+              const risk   = Math.abs(analysis.stopLoss - analysis.entryPrice);
+              return (
+                <div className="order-rr">
+                  <span>{t(lang, "riskReward")}</span>
+                  <span className="rr-val">1:{risk > 0 ? (reward / risk).toFixed(1) : "—"}</span>
+                </div>
+              );
+            })()}
+          </div>
+        </>
+      )}
+
+      <div className="t-section-label" style={{ marginTop: 14 }}>{t(lang, "indicators")}</div>
+      <div className="ind-grid">
+        {(["ema9", "ema21", "ema50", "ema200"] as const).map(key => (
+          <div key={key} className="ind-grid-item">
+            <span className="ind-g-label">{key.toUpperCase()}</span>
+            <span className="ind-g-val">{ind?.[key] != null ? (ind[key] as number).toFixed(4) : "—"}</span>
+          </div>
+        ))}
+      </div>
+      <div className="ind-grid" style={{ marginTop: 5 }}>
+        {[
+          { label: "MACD", val: ind?.macdLine, colored: true },
+          { label: "SIGNAL", val: ind?.macdSignal, colored: false },
+          { label: "HIST", val: ind?.macdHist, colored: true },
+          { label: "RSI", val: ind?.rsi, colored: false },
+        ].map(({ label, val, colored }) => (
+          <div key={label} className="ind-grid-item">
+            <span className="ind-g-label">{label}</span>
+            <span className={`ind-g-val ${colored && val != null ? (val > 0 ? "val-green" : "val-red") : ""}`}>
+              {val != null ? val.toFixed(4) : "—"}
+            </span>
+          </div>
+        ))}
+      </div>
+    </aside>
+  );
+
   return (
     <div className={`terminal-root ${isRtl ? "rtl" : ""}`} dir={isRtl ? "rtl" : "ltr"}>
 
-      {/* ── Auth Modal ─────────────────────────────────────────────────────── */}
       {showAuth && (
         <AuthModal
           lang={lang}
@@ -283,34 +576,41 @@ export default function App() {
         />
       )}
 
+      {/* ── Ticker Bar ──────────────────────────────────────────────────── */}
+      <TickerBar items={tickerItems} onSelect={handleSelectFromTicker} />
+
       {/* ── Header ──────────────────────────────────────────────────────── */}
       <header className="t-header">
         <div className="t-header-left">
           <span className="t-logo">⬡</span>
           <div>
             <div className="t-title">{t(lang, "appTitle")}</div>
-            <div className="t-subtitle">{t(lang, "appSub")}</div>
+            <div className="t-subtitle" style={{ display: isMobile ? "none" : undefined }}>
+              APPLICATION ANALYSIS PRO AI
+            </div>
           </div>
         </div>
         <div className="t-header-center">
-          <button className="t-nav-btn t-nav-signals" onClick={() => setShowSignals(true)}>
-            <span className="t-nav-dot" />
-            {t(lang, "activeSignals")}
-          </button>
+          {!isMobile && (
+            <button className="t-nav-btn t-nav-signals" onClick={() => setShowSignals(true)}>
+              <span className="t-nav-dot" />
+              {t(lang, "activeSignals")}
+            </button>
+          )}
         </div>
 
-        {/* Right side: clock + lang + auth */}
         <div className="t-header-right">
-          <div className="t-clock">{clock.toLocaleTimeString("en-US", { hour12: false })} UTC</div>
+          <div className="t-clock" style={{ display: isMobile ? "none" : undefined }}>
+            {clock.toLocaleTimeString("en-US", { hour12: false })} UTC
+          </div>
 
-          {/* Language selector */}
           <div className="lang-selector" style={{ position: "relative" }}>
             <button
               className="lang-btn"
               onClick={() => setShowLangMenu(m => !m)}
               title="Change language"
             >
-              {lang === "en" ? "🇺🇸 EN" : lang === "fr" ? "🇫🇷 FR" : "🇸🇦 AR"}
+              {lang === "en" ? "🇺🇸" : lang === "fr" ? "🇫🇷" : "🇸🇦"}
               <span style={{ marginLeft: 4, opacity: 0.5 }}>▾</span>
             </button>
             {showLangMenu && (
@@ -322,11 +622,10 @@ export default function App() {
             )}
           </div>
 
-          {/* Auth / Profile */}
           {user ? (
             <div className="auth-profile-btn" title={user.email}>
               <img src={user.picture} alt={user.name} className="auth-avatar" />
-              <span className="auth-name">{user.name.split(" ")[0]}</span>
+              {!isMobile && <span className="auth-name">{user.name.split(" ")[0]}</span>}
               <button className="auth-signout" onClick={handleSignOut} title={t(lang, "signOut")}>✕</button>
             </div>
           ) : (
@@ -336,276 +635,110 @@ export default function App() {
           )}
 
           <div className="t-live-badge">
-            <span className="t-live-dot" /> LIVE
+            <span className="t-live-dot" /> {!isMobile && "LIVE"}
           </div>
         </div>
       </header>
 
-      {/* ── Body ────────────────────────────────────────────────────────── */}
-      <div className="t-body">
-
-        {/* ── Watchlist ─────────────────────────────────────────────────── */}
-        <aside className="t-watchlist">
-          <div className="t-section-label">{t(lang, "marketWatch")}</div>
-          {SYMBOLS.map(s => {
-            const row = instruments[s.symbol];
-            const isActive = s.symbol === selected;
-            const up = (row.changePct ?? 0) >= 0;
-            const displayP = row.displayPrice ?? row.price;
-            return (
-              <div
-                key={s.symbol}
-                className={`wl-row ${isActive ? "wl-active" : ""} ${row.flash === "up" ? "flash-up" : row.flash === "down" ? "flash-down" : ""}`}
-                onClick={() => setSelected(s.symbol)}
-              >
-                <div className="wl-left">
-                  <span className="wl-symbol">{s.display}</span>
-                  <span className="wl-cat" style={{ color: CAT_COLOR[s.category] }}>{CAT_LABEL[s.category]}</span>
-                </div>
-                <div className="wl-right">
-                  <span className={`wl-price ${row.flash === "up" ? "price-up" : row.flash === "down" ? "price-down" : ""}`}>
-                    {fmt(displayP, s.symbol)}
-                  </span>
-                  {row.changePct !== null && (
-                    <span className={`wl-pct ${up ? "pct-up" : "pct-down"}`}>{fmtPct(row.changePct)}</span>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </aside>
-
-        {/* ── Chart Area ────────────────────────────────────────────────── */}
-        <main className="t-chart-area" style={{ position: "relative" }}>
-          {/* Chart header */}
-          <div className="t-chart-header">
-            <div className="t-chart-symbol-info">
-              <span className="t-chart-sym">{selInst.display}</span>
-              <span className="t-chart-cat" style={{ color: CAT_COLOR[selInst.category] }}>{CAT_LABEL[selInst.category]}</span>
-              <span className="t-chart-price">{fmt(selRow?.displayPrice ?? selRow?.price ?? null, selected)}</span>
-              {selRow?.changePct !== null && selRow?.changePct !== undefined && (
-                <span className={`t-chart-change ${selRow.changePct >= 0 ? "pct-up" : "pct-down"}`}>
-                  {fmtPct(selRow.changePct)}
-                </span>
-              )}
-            </div>
-            <div className="t-tf-bar">
-              {TIMEFRAMES.map(frame => (
-                <button
-                  key={frame}
-                  className={`t-tf-btn ${frame === activeTf ? "active" : ""}`}
-                  onClick={() => setActiveTf(frame)}
+      {/* ── Desktop: three-panel layout ──────────────────────────────────── */}
+      {!isMobile ? (
+        <div className="t-body">
+          {/* Watchlist */}
+          <aside className="t-watchlist">
+            <div className="t-section-label">{t(lang, "marketWatch")}</div>
+            {SYMBOLS.map(s => {
+              const row = instruments[s.symbol];
+              const isActive = s.symbol === selected;
+              const up = (row.changePct ?? 0) >= 0;
+              const displayP = row.displayPrice ?? row.price;
+              return (
+                <div
+                  key={s.symbol}
+                  className={`wl-row ${isActive ? "wl-active" : ""} ${row.flash === "up" ? "flash-up" : row.flash === "down" ? "flash-down" : ""}`}
+                  onClick={() => setSelected(s.symbol)}
                 >
-                  {frame.toUpperCase()}
-                </button>
-              ))}
-            </div>
-          </div>
+                  <div className="wl-left">
+                    <span className="wl-symbol">{s.display}</span>
+                    <span className="wl-cat" style={{ color: CAT_COLOR[s.category] }}>{CAT_LABEL[s.category]}</span>
+                  </div>
+                  <div className="wl-right">
+                    <span className={`wl-price ${row.flash === "up" ? "price-up" : row.flash === "down" ? "price-down" : ""}`}>
+                      {fmt(displayP, s.symbol)}
+                    </span>
+                    {row.changePct !== null && (
+                      <span className={`wl-pct ${up ? "pct-up" : "pct-down"}`}>{fmtPct(row.changePct)}</span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </aside>
 
-          {/* EMA legend + AI button */}
-          <div className="t-ema-legend">
-            <span style={{ color: "#38bdf8" }}>▬ EMA 9</span>
-            <span style={{ color: "#f59e0b" }}>▬ EMA 21</span>
-            <span style={{ color: "#a78bfa" }}>▬ EMA 50</span>
-            {loading && <span className="t-loading">{t(lang, "loading")}</span>}
-            <div style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
-              <button
-                className={`ai-insight-btn ${aiLoading ? "ai-insight-loading" : ""}`}
-                onClick={fetchAiInsight}
-                disabled={aiLoading}
-                title="Get AI analysis of this chart"
-              >
-                {aiLoading ? "⟳" : "⬡"} {t(lang, "aiAnalysis")}
-              </button>
-              <button
-                className="ai-chat-open-btn"
-                onClick={() => setShowChat(c => !c)}
-                title="Open AI Chat"
-              >
-                💬 {t(lang, "aiChat")}
-              </button>
-            </div>
-          </div>
-
-          {/* AI Insight banner */}
-          {aiInsight && (
-            <div className="ai-insight-banner">
-              <div className="ai-insight-icon">⬡</div>
-              <div className="ai-insight-text">{aiInsight}</div>
-              <button className="ai-insight-dismiss" onClick={() => setAiInsight(null)}>✕</button>
+          {chartPanel}
+          {analysisPanel}
+        </div>
+      ) : (
+        /* ── Mobile: tab-based layout ──────────────────────────────────── */
+        <div className="t-body mobile-body">
+          {mobileTab === "chart" && chartPanel}
+          {mobileTab === "analysis" && (
+            <div style={{ flex: 1, overflowY: "auto" }}>
+              {analysisPanel}
             </div>
           )}
-
-          {/* Chart */}
-          <div className="t-chart-container">
-            <CandleChart candles={candles} symbol={selected} interval={activeTf} />
-          </div>
-
-          {/* Indicator bar */}
-          <div className="t-indicator-bar">
-            <div className="ind-item">
-              <span className="ind-label">RSI 14</span>
-              <span className={`ind-value ${ind?.rsi != null ? (ind.rsi < 30 ? "val-green" : ind.rsi > 70 ? "val-red" : "val-white") : ""}`}>
-                {ind?.rsi?.toFixed(1) ?? "—"}
-              </span>
-              {ind?.rsi != null && (
-                <span className="ind-tag">
-                  {ind.rsi < 30 ? t(lang, "oversold") : ind.rsi > 70 ? t(lang, "overbought") : t(lang, "neutral")}
-                </span>
-              )}
+          {mobileTab === "chat" && (
+            <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
+              <AiChat
+                symbol={selected}
+                interval={activeTf}
+                onClose={() => setMobileTab("chart")}
+              />
             </div>
-            <div className="ind-sep" />
-            <div className="ind-item">
-              <span className="ind-label">MACD</span>
-              <span className={`ind-value ${ind?.macdHist != null ? (ind.macdHist > 0 ? "val-green" : "val-red") : ""}`}>
-                {ind?.macdLine?.toFixed(4) ?? "—"}
-              </span>
-              {ind?.macdHist != null && (
-                <span className="ind-tag">{ind.macdHist > 0 ? "▲ BULL" : "▼ BEAR"}</span>
-              )}
-            </div>
-            <div className="ind-sep" />
-            <div className="ind-item">
-              <span className="ind-label">ATR</span>
-              <span className="ind-value val-white">{ind?.atr?.toFixed(4) ?? "—"}</span>
-            </div>
-            <div className="ind-sep" />
-            <div className="ind-item">
-              <span className="ind-label">{t(lang, "emaTrend")}</span>
-              {ind?.ema9 != null && ind?.ema21 != null && ind?.ema50 != null ? (
-                ind.ema9 > ind.ema21 && ind.ema21 > ind.ema50
-                  ? <span className="ind-tag val-green">▲ {t(lang, "bullish")}</span>
-                  : ind.ema9 < ind.ema21 && ind.ema21 < ind.ema50
-                  ? <span className="ind-tag val-red">▼ {t(lang, "bearish")}</span>
-                  : <span className="ind-tag">{t(lang, "mixed")}</span>
-              ) : <span className="ind-value">—</span>}
-            </div>
-          </div>
-
-          {/* AI Chat floating panel */}
-          {showChat && (
-            <AiChat
-              symbol={selected}
-              interval={activeTf}
-              onClose={() => setShowChat(false)}
+          )}
+          {mobileTab === "signals" && (
+            <SignalsPage
+              onClose={() => setMobileTab("chart")}
+              onSelectSymbol={(sym, tf) => {
+                setSelected(sym);
+                setActiveTf(tf as TF);
+                setMobileTab("chart");
+              }}
             />
           )}
-        </main>
 
-        {/* ── Analysis Panel ────────────────────────────────────────────── */}
-        <aside className="t-analysis">
-
-          {/* AI Signal */}
-          <div className="t-section-label">{t(lang, "aiSignal")}</div>
-          <div className="signal-box" style={{ borderColor: sigColor }}>
-            <div className="signal-direction" style={{ color: sigColor }}>
-              {sig === "BUY" ? `▲ ${t(lang, "buy")}` : sig === "SELL" ? `▼ ${t(lang, "sell")}` : `◆ ${t(lang, "hold")}`}
-            </div>
-            <div className="signal-sym">{selInst.display} · {activeTf.toUpperCase()}</div>
-            <div className="signal-conf-label">{t(lang, "confidence")}</div>
-            <div className="signal-conf-bar-track">
-              <div className="signal-conf-bar-fill" style={{ width: `${conf}%`, background: sigColor }} />
-            </div>
-            <div className="signal-conf-pct" style={{ color: sigColor }}>{conf}%</div>
-          </div>
-
-          {/* Patterns */}
-          <div className="t-section-label" style={{ marginTop: 14 }}>
-            {t(lang, "detectedPatterns")} {analysis ? `(${analysis.patterns.length})` : ""}
-          </div>
-          <div className="pattern-list">
-            {analysis === null ? (
-              <div className="no-data">{t(lang, "analyzing")}</div>
-            ) : analysis.patterns.length === 0 ? (
-              <div className="no-data">{t(lang, "noPatterns")}</div>
-            ) : (
-              analysis.patterns.map((p, i) => (
-                <div key={`${p.name}-${i}`} className={`pattern-row pattern-${p.type}`}>
-                  <div className="pattern-top">
-                    <span className="pattern-name">{p.name}</span>
-                    <span className="pattern-rel">{p.reliability}%</span>
-                  </div>
-                  <div className="pattern-desc">{p.description}</div>
-                </div>
-              ))
-            )}
-          </div>
-
-          {/* Orders / TP / SL */}
-          {analysis && sig !== "HOLD" && (
-            <>
-              <div className="t-section-label" style={{ marginTop: 14 }}>{t(lang, "tradeOrder")}</div>
-              <div className="order-box">
-                <div className="order-row">
-                  <span className="order-label">{t(lang, "direction")}</span>
-                  <span className="order-val" style={{ color: sigColor, fontWeight: 700 }}>
-                    {sig === "BUY" ? t(lang, "buy") : t(lang, "sell")}
-                  </span>
-                </div>
-                <div className="order-row">
-                  <span className="order-label">{t(lang, "entry")}</span>
-                  <span className="order-val">{fmt(analysis.entryPrice, selected)}</span>
-                </div>
-                <div className="order-divider" />
-                {analysis.takeProfit.map((tp, i) => {
-                  const pct = ((tp - analysis.entryPrice) / analysis.entryPrice) * 100;
-                  return (
-                    <div key={i} className="order-row">
-                      <span className="order-label tp-label">TP{i + 1}</span>
-                      <span className="order-val tp-val">{fmt(tp, selected)}</span>
-                      <span className="order-pct tp-pct">{pct >= 0 ? "+" : ""}{pct.toFixed(2)}%</span>
-                    </div>
-                  );
-                })}
-                <div className="order-divider" />
-                <div className="order-row">
-                  <span className="order-label sl-label">{t(lang, "stopLoss")}</span>
-                  <span className="order-val sl-val">{fmt(analysis.stopLoss, selected)}</span>
-                  <span className="order-pct sl-pct">
-                    {(((analysis.stopLoss - analysis.entryPrice) / analysis.entryPrice) * 100).toFixed(2)}%
-                  </span>
-                </div>
-                {analysis.takeProfit[1] != null && (() => {
-                  const reward = Math.abs(analysis.takeProfit[1] - analysis.entryPrice);
-                  const risk   = Math.abs(analysis.stopLoss - analysis.entryPrice);
-                  return (
-                    <div className="order-rr">
-                      <span>{t(lang, "riskReward")}</span>
-                      <span className="rr-val">1:{risk > 0 ? (reward / risk).toFixed(1) : "—"}</span>
-                    </div>
-                  );
-                })()}
-              </div>
-            </>
-          )}
-
-          {/* Indicators grid */}
-          <div className="t-section-label" style={{ marginTop: 14 }}>{t(lang, "indicators")}</div>
-          <div className="ind-grid">
-            {(["ema9", "ema21", "ema50", "ema200"] as const).map(key => (
-              <div key={key} className="ind-grid-item">
-                <span className="ind-g-label">{key.toUpperCase()}</span>
-                <span className="ind-g-val">{ind?.[key] != null ? (ind[key] as number).toFixed(4) : "—"}</span>
-              </div>
-            ))}
-          </div>
-          <div className="ind-grid" style={{ marginTop: 5 }}>
-            {[
-              { label: "MACD", val: ind?.macdLine, colored: true },
-              { label: "SIGNAL", val: ind?.macdSignal, colored: false },
-              { label: "HIST", val: ind?.macdHist, colored: true },
-              { label: "RSI", val: ind?.rsi, colored: false },
-            ].map(({ label, val, colored }) => (
-              <div key={label} className="ind-grid-item">
-                <span className="ind-g-label">{label}</span>
-                <span className={`ind-g-val ${colored && val != null ? (val > 0 ? "val-green" : "val-red") : ""}`}>
-                  {val != null ? val.toFixed(4) : "—"}
-                </span>
-              </div>
-            ))}
-          </div>
-        </aside>
-      </div>
+          {/* Mobile bottom nav */}
+          <nav className="mobile-nav">
+            <button
+              className={`mobile-nav-btn ${mobileTab === "chart" ? "mobile-nav-active" : ""}`}
+              onClick={() => setMobileTab("chart")}
+            >
+              <span className="mobile-nav-icon">📊</span>
+              <span className="mobile-nav-label">Chart</span>
+            </button>
+            <button
+              className={`mobile-nav-btn ${mobileTab === "analysis" ? "mobile-nav-active" : ""}`}
+              onClick={() => setMobileTab("analysis")}
+            >
+              <span className="mobile-nav-icon">📋</span>
+              <span className="mobile-nav-label">Analysis</span>
+            </button>
+            <button
+              className={`mobile-nav-btn ${mobileTab === "chat" ? "mobile-nav-active" : ""}`}
+              onClick={() => setMobileTab("chat")}
+            >
+              <span className="mobile-nav-icon">🤖</span>
+              <span className="mobile-nav-label">AI Chat</span>
+            </button>
+            <button
+              className={`mobile-nav-btn ${mobileTab === "signals" ? "mobile-nav-active" : ""}`}
+              onClick={() => setMobileTab("signals")}
+            >
+              <span className="mobile-nav-icon">⚡</span>
+              <span className="mobile-nav-label">Signals</span>
+            </button>
+          </nav>
+        </div>
+      )}
     </div>
   );
 }

@@ -8,24 +8,34 @@ function cacheTTL(interval: string): number {
   const map: Record<string, number> = {
     "1m": 20_000, "3m": 30_000, "5m": 45_000,
     "15m": 90_000, "30m": 120_000,
-    "1h": 180_000, "4h": 300_000, "1d": 1_800_000,
+    "1h": 180_000, "2h": 240_000, "4h": 300_000,
+    "1d": 1_800_000, "1w": 3_600_000,
   };
   return map[interval] ?? 60_000;
 }
 
-// Binance symbol mapping — disabled (Replit IP geo-blocked by Binance)
-const BINANCE_MAP: Record<string, string> = {};
-
-// Yahoo Finance symbol mapping (all symbols incl. crypto — Binance is geo-blocked on Replit)
+// Yahoo Finance symbol mapping (all symbols — Binance is geo-blocked on Replit)
 const YAHOO_MAP: Record<string, string> = {
+  // Crypto
   BTCUSD: "BTC-USD",
   ETHUSD: "ETH-USD",
+  // Forex
   EURUSD: "EURUSD=X",
   GBPUSD: "GBPUSD=X",
   USDJPY: "USDJPY=X",
   USDCAD: "USDCAD=X",
+  // Metals
   XAUUSD: "GC=F",
   XAGUSD: "SI=F",
+  // Stocks
+  AAPL: "AAPL",
+  MSFT: "MSFT",
+  TSLA: "TSLA",
+  AMZN: "AMZN",
+  NVDA: "NVDA",
+  // Indices
+  SPY: "SPY",
+  QQQ: "QQQ",
 };
 
 // Yahoo interval → range map
@@ -37,26 +47,12 @@ function yahooParams(interval: string): { yInterval: string; range: string } {
     "15m": { yInterval: "15m", range: "5d" },
     "30m": { yInterval: "30m", range: "30d" },
     "1h":  { yInterval: "60m", range: "30d" },
+    "2h":  { yInterval: "60m", range: "60d" }, // aggregate after
     "4h":  { yInterval: "60m", range: "60d" }, // aggregate after
     "1d":  { yInterval: "1d",  range: "2y" },
+    "1w":  { yInterval: "1wk", range: "5y" },
   };
   return map[interval] ?? { yInterval: "60m", range: "30d" };
-}
-
-async function fetchBinance(symbol: string, interval: string, limit: number): Promise<Candle[]> {
-  const binSym = BINANCE_MAP[symbol];
-  const url = `https://api.binance.com/api/v3/klines?symbol=${binSym}&interval=${interval}&limit=${limit}`;
-  const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
-  if (!res.ok) throw new Error(`Binance ${res.status}`);
-  const raw = await res.json() as [number, string, string, string, string, string][];
-  return raw.map((k) => ({
-    time: Math.floor(k[0] / 1000),
-    open: parseFloat(k[1]),
-    high: parseFloat(k[2]),
-    low: parseFloat(k[3]),
-    close: parseFloat(k[4]),
-    volume: parseFloat(k[5]),
-  }));
 }
 
 async function fetchYahoo(symbol: string, interval: string, limit: number): Promise<Candle[]> {
@@ -91,18 +87,22 @@ async function fetchYahoo(symbol: string, interval: string, limit: number): Prom
     });
   }
 
+  // Aggregate 1h → 2h if needed
+  if (interval === "2h") {
+    return aggregateNh(candles, 2).slice(-limit);
+  }
   // Aggregate 1h → 4h if needed
   if (interval === "4h") {
-    return aggregate4h(candles).slice(-limit);
+    return aggregateNh(candles, 4).slice(-limit);
   }
   return candles.slice(-limit);
 }
 
-function aggregate4h(candles: Candle[]): Candle[] {
+function aggregateNh(candles: Candle[], n: number): Candle[] {
   const grouped: Candle[] = [];
   let i = 0;
   while (i < candles.length) {
-    const group = candles.slice(i, i + 4);
+    const group = candles.slice(i, i + n);
     if (group.length === 0) break;
     grouped.push({
       time: group[0].time,
@@ -112,7 +112,7 @@ function aggregate4h(candles: Candle[]): Candle[] {
       close: group[group.length - 1].close,
       volume: group.reduce((s, c) => s + c.volume, 0),
     });
-    i += 4;
+    i += n;
   }
   return grouped;
 }
@@ -126,9 +126,7 @@ export async function getCandles(symbol: string, interval: string, limit = 300):
 
   let candles: Candle[];
   try {
-    if (BINANCE_MAP[symbol]) {
-      candles = await fetchBinance(symbol, interval, Math.min(limit, 500));
-    } else if (YAHOO_MAP[symbol]) {
+    if (YAHOO_MAP[symbol]) {
       candles = await fetchYahoo(symbol, interval, limit);
     } else {
       throw new Error(`Unknown symbol: ${symbol}`);
@@ -150,5 +148,5 @@ export async function getCandles(symbol: string, interval: string, limit = 300):
   }
 }
 
-export const SUPPORTED_SYMBOLS = Object.keys(BINANCE_MAP).concat(Object.keys(YAHOO_MAP));
-export const SUPPORTED_INTERVALS = ["1m", "5m", "15m", "30m", "1h", "4h", "1d"];
+export const SUPPORTED_SYMBOLS = Object.keys(YAHOO_MAP);
+export const SUPPORTED_INTERVALS = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "1d", "1w"];

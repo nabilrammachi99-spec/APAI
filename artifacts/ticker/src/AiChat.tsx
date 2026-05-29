@@ -12,13 +12,20 @@ interface Props {
   onClose: () => void;
 }
 
-const MISTRAL_KEY = "EHMI3BbIHHNwH4EXan9OfS2ih3uR6bnA";
+const QUICK_CHIPS = [
+  "Is this a good entry?",
+  "What does RSI say?",
+  "Best stop loss level?",
+  "Explain the pattern",
+  "Risk of this trade?",
+  "What's the trend?",
+];
 
 export default function AiChat({ symbol, interval, onClose }: Props) {
   const [messages, setMessages] = useState<Message[]>([
     {
       role: "assistant",
-      content: `TradeAI ready. I have live market data for **${symbol}** on the **${interval.toUpperCase()}** timeframe. Ask me anything about this chart — patterns, signals, entry/exit levels, or risk management.`,
+      content: `APAI ready. I have live market data for **${symbol}** on the **${interval.toUpperCase()}** timeframe. Ask me anything about this chart — patterns, signals, entry/exit levels, or risk management.`,
     },
   ]);
   const [input, setInput] = useState("");
@@ -35,50 +42,40 @@ export default function AiChat({ symbol, interval, onClose }: Props) {
     inputRef.current?.focus();
   }, []);
 
-  const send = useCallback(async () => {
-    const text = input.trim();
-    if (!text || streaming) return;
+  const send = useCallback(async (text?: string) => {
+    const msgText = (text ?? input).trim();
+    if (!msgText || streaming) return;
     setInput("");
     setStreaming(true);
 
-    const userMsg: Message = { role: "user", content: text };
+    const userMsg: Message = { role: "user", content: msgText };
     const assistantMsg: Message = { role: "assistant", content: "", pending: true };
     setMessages(prev => [...prev, userMsg, assistantMsg]);
 
     abortRef.current = new AbortController();
 
     try {
-      const systemMsg = {
-        role: "system",
-        content: `You are TradeAI, an expert trading assistant with live market data access. You are analyzing ${symbol} on the ${interval.toUpperCase()} timeframe. Provide concise, actionable trading insights. Focus on: price action, key levels, signals, risk management. Always mention specific price levels when relevant. Keep responses under 200 words.`,
-      };
-
       const history = [...messages, userMsg].map(m => ({
         role: m.role,
         content: m.content,
       }));
 
-      const res = await fetch("https://api.mistral.ai/v1/chat/completions", {
+      const res = await fetch("/api/ai/chat", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${MISTRAL_KEY}`,
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          model: "mistral-small-latest",
-          messages: [systemMsg, ...history],
-          stream: true,
-          max_tokens: 500,
-          temperature: 0.7,
+          messages: history,
+          symbol,
+          interval,
         }),
         signal: abortRef.current.signal,
       });
 
       if (!res.ok || !res.body) {
-        const err = await res.json().catch(() => ({ message: "AI unavailable" })) as { message?: string };
+        const err = await res.json().catch(() => ({ error: "AI unavailable" })) as { error?: string };
         setMessages(prev => {
           const copy = [...prev];
-          copy[copy.length - 1] = { role: "assistant", content: err.message ?? "AI unavailable." };
+          copy[copy.length - 1] = { role: "assistant", content: err.error ?? "AI unavailable." };
           return copy;
         });
         setStreaming(false);
@@ -100,33 +97,36 @@ export default function AiChat({ symbol, interval, onClose }: Props) {
         for (const line of lines) {
           if (!line.startsWith("data:")) continue;
           const data = line.slice(5).trim();
-          if (data === "[DONE]") {
-            setMessages(prev => {
-              const copy = [...prev];
-              copy[copy.length - 1] = { ...copy[copy.length - 1], pending: false };
-              return copy;
-            });
-            continue;
-          }
+          if (!data) continue;
           try {
             const parsed = JSON.parse(data) as {
-              choices?: Array<{
-                delta?: { content?: string };
-                finish_reason?: string;
-              }>;
+              content?: string;
+              done?: boolean;
+              error?: string;
             };
-            const chunk = parsed.choices?.[0]?.delta?.content ?? "";
-            const finished = parsed.choices?.[0]?.finish_reason === "stop";
-            if (chunk) accumulated += chunk;
-            setMessages(prev => {
-              const copy = [...prev];
-              copy[copy.length - 1] = {
-                role: "assistant",
-                content: accumulated,
-                pending: !finished,
-              };
-              return copy;
-            });
+            if (parsed.error) {
+              setMessages(prev => {
+                const copy = [...prev];
+                copy[copy.length - 1] = { role: "assistant", content: `⚠ ${parsed.error}` };
+                return copy;
+              });
+              break;
+            }
+            if (parsed.content) {
+              accumulated += parsed.content;
+              setMessages(prev => {
+                const copy = [...prev];
+                copy[copy.length - 1] = { role: "assistant", content: accumulated, pending: true };
+                return copy;
+              });
+            }
+            if (parsed.done) {
+              setMessages(prev => {
+                const copy = [...prev];
+                copy[copy.length - 1] = { ...copy[copy.length - 1], pending: false };
+                return copy;
+              });
+            }
           } catch { /* skip */ }
         }
       }
@@ -161,7 +161,7 @@ export default function AiChat({ symbol, interval, onClose }: Props) {
         <div className="ai-chat-header-left">
           <div className="ai-chat-orb" />
           <div>
-            <div className="ai-chat-title">TRADE AI</div>
+            <div className="ai-chat-title">APAI</div>
             <div className="ai-chat-sub">{symbol} · {interval.toUpperCase()}</div>
           </div>
         </div>
@@ -189,6 +189,22 @@ export default function AiChat({ symbol, interval, onClose }: Props) {
         <div ref={bottomRef} />
       </div>
 
+      {/* Quick action chips */}
+      {messages.length <= 2 && !streaming && (
+        <div className="ai-quick-chips">
+          {QUICK_CHIPS.map(chip => (
+            <button
+              key={chip}
+              className="ai-quick-chip"
+              onClick={() => send(chip)}
+              disabled={streaming}
+            >
+              {chip}
+            </button>
+          ))}
+        </div>
+      )}
+
       <div className="ai-chat-input-row">
         <input
           ref={inputRef}
@@ -201,7 +217,7 @@ export default function AiChat({ symbol, interval, onClose }: Props) {
         />
         <button
           className={`ai-chat-send ${streaming ? "ai-chat-send-busy" : ""}`}
-          onClick={send}
+          onClick={() => send()}
           disabled={streaming || !input.trim()}
         >
           {streaming ? "⟳" : "↑"}
