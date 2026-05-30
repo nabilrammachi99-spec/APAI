@@ -5,6 +5,7 @@ import SignalsPage from "./SignalsPage";
 import AuthModal, { getStoredUser, clearUser } from "./AuthModal";
 import type { UserProfile } from "./AuthModal";
 import TickerBar from "./TickerBar";
+import DeepAnalysis from "./DeepAnalysis";
 import { t } from "./i18n";
 import type { Lang } from "./i18n";
 
@@ -115,6 +116,8 @@ export default function App() {
   const [chartType,   setChartType]   = useState<ChartType>("candlestick");
   const [mobileTab,   setMobileTab]   = useState<MobileTab>("chart");
   const [isMobile,    setIsMobile]    = useState(() => window.innerWidth <= 768);
+
+  const [showDeep, setShowDeep] = useState(false);
 
   const [lang, setLang] = useState<Lang>(() => {
     return (localStorage.getItem("tradeai_lang") as Lang | null) ?? "en";
@@ -379,6 +382,13 @@ export default function App() {
             {aiLoading ? "⟳" : "⬡"} {t(lang, "aiAnalysis")}
           </button>
           <button
+            className="deep-analysis-btn"
+            onClick={() => setShowDeep(true)}
+            title="Deep Analysis — all timeframes"
+          >
+            🔬 DEEP ANALYSIS
+          </button>
+          <button
             className="ai-chat-open-btn"
             onClick={() => isMobile ? setMobileTab("chat") : setShowChat(c => !c)}
             title="Open AI Chat"
@@ -573,6 +583,15 @@ export default function App() {
           lang={lang}
           onClose={() => setShowAuth(false)}
           onSignIn={u => { setUser(u); setShowAuth(false); }}
+        />
+      )}
+
+      {showDeep && (
+        <DeepAnalysis
+          symbol={selected}
+          display={selInst.display}
+          decimals={getDecimals(selected)}
+          onClose={() => setShowDeep(false)}
         />
       )}
 

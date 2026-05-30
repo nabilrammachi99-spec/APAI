@@ -197,4 +197,100 @@ router.post("/ai/quick-analysis", async (req, res) => {
   }
 });
 
+router.post("/ai/deep-analysis", async (req, res) => {
+  if (!MISTRAL_KEY) { res.status(503).json({ error: "AI not configured." }); return; }
+
+  const { symbol, timeframes, overall } = req.body as {
+    symbol: string;
+    timeframes: {
+      interval: string; signal: string; confidence: number;
+      indicators: Record<string, number | null>;
+      patterns: { name: string; type: string; reliability: number }[];
+    }[];
+    overall: { verdict: string; bullPct: number; bearPct: number; entry: number; tp1: number; tp2: number; tp3: number; sl: number; rr: number };
+  };
+
+  if (!symbol) { res.status(400).json({ error: "symbol required" }); return; }
+
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Connection", "keep-alive");
+
+  const tfLines = (timeframes ?? []).map(tf => {
+    const macdH = tf.indicators?.macdHist;
+    const macdStr = macdH != null ? (macdH > 0 ? `+${macdH.toFixed(4)}` : macdH.toFixed(4)) : "N/A";
+    const pats = tf.patterns?.length > 0 ? tf.patterns.map(p => p.name).join(", ") : "None";
+    return `  ${tf.interval.toUpperCase()}: ${tf.signal} ${tf.confidence}% | RSI=${tf.indicators?.rsi?.toFixed(1) ?? "N/A"} | MACD Hist=${macdStr} | Patterns: ${pats}`;
+  }).join("\n");
+
+  const prompt = `You are APAI, an elite professional trading analyst. Perform a comprehensive multi-timeframe deep analysis.
+
+ASSET: ${symbol}
+MULTI-TIMEFRAME SIGNALS:
+${tfLines}
+
+OVERALL VERDICT: ${overall?.verdict}
+Bull Probability: ${overall?.bullPct}% | Bear Probability: ${overall?.bearPct}%
+Entry Zone: ${overall?.entry} | TP1: ${overall?.tp1} | TP2: ${overall?.tp2} | TP3: ${overall?.tp3}
+Stop Loss: ${overall?.sl} | Risk/Reward: 1:${overall?.rr}
+
+Write a structured professional deep analysis. Cover:
+1. **Market Structure** — trend alignment across timeframes, which TF is the leader
+2. **Momentum & RSI** — overbought/oversold confluence across TFs
+3. **MACD Confluence** — agreement or divergence between timeframes
+4. **Detected Patterns** — most significant patterns and what they imply
+5. **Bull Case** — strongest argument for upside with key level
+6. **Bear Case** — strongest argument for downside with key level
+7. **Trade Setup** — entry rationale, why these specific TP/SL levels, risk context
+8. **Final Verdict** — conviction level, conditions that would invalidate setup
+
+Be direct, professional, and specific to the data. 8-10 sentences total. Use **bold** for key terms.`;
+
+  try {
+    const response = await fetch(`${MISTRAL_BASE}/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": `Bearer ${MISTRAL_KEY}` },
+      body: JSON.stringify({
+        model: "mistral-small-latest",
+        messages: [{ role: "user", content: prompt }],
+        stream: true, max_tokens: 1200, temperature: 0.65,
+      }),
+    });
+
+    if (!response.ok || !response.body) {
+      const code = response.status === 429 ? "quota_exceeded" : response.status === 401 ? "invalid_key" : `error_${response.status}`;
+      res.write(`data: ${JSON.stringify({ error: code })}\n\n`);
+      res.end(); return;
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith("data:")) continue;
+        const data = trimmed.slice(5).trim();
+        if (!data || data === "[DONE]") { res.write(`data: ${JSON.stringify({ done: true })}\n\n`); continue; }
+        try {
+          const parsed = JSON.parse(data) as { choices?: { delta?: { content?: string } }[] };
+          const text = parsed.choices?.[0]?.delta?.content;
+          if (text) res.write(`data: ${JSON.stringify({ content: text })}\n\n`);
+        } catch { /* skip */ }
+      }
+    }
+    res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+    res.end();
+  } catch (err) {
+    req.log.error({ err }, "AI deep-analysis stream error");
+    res.write(`data: ${JSON.stringify({ error: "Stream failed" })}\n\n`);
+    res.end();
+  }
+});
+
 export default router;

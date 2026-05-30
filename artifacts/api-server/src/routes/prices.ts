@@ -6,6 +6,36 @@ const router = Router();
 let priceCache: { data: unknown; ts: number } | null = null;
 const CACHE_MS = 8_000;
 
+// Metals that have accurate spot prices on stooq.com (GC=F is futures, not spot)
+const STOOQ_SPOT: Record<string, string> = {
+  XAUUSD: "xauusd",
+  XAGUSD: "xagusd",
+};
+
+async function fetchStooqPrice(sym: string): Promise<{ price: number | null; changePct: number | null }> {
+  try {
+    const res = await fetch(
+      `https://stooq.com/q/l/?s=${sym}&f=sd2t2ohlcv&e=csv`,
+      { signal: AbortSignal.timeout(6000), headers: { "User-Agent": "Mozilla/5.0" } }
+    );
+    if (!res.ok) return { price: null, changePct: null };
+    const text = (await res.text()).trim();
+    // Response: Symbol,Date,Time,Open,High,Low,Close,Volume  (no header, Windows CRLF)
+    for (const raw of text.split("\n")) {
+      const v = raw.replace(/\r/g, "").split(",");
+      const close = parseFloat(v[6] ?? "");
+      const open  = parseFloat(v[3] ?? "");
+      if (!isNaN(close) && close > 0) {
+        const changePct = !isNaN(open) && open > 0 ? ((close - open) / open) * 100 : null;
+        return { price: close, changePct };
+      }
+    }
+    return { price: null, changePct: null };
+  } catch {
+    return { price: null, changePct: null };
+  }
+}
+
 router.get("/prices", async (_req, res) => {
   if (priceCache && Date.now() - priceCache.ts < CACHE_MS) {
     res.json(priceCache.data);
@@ -14,8 +44,13 @@ router.get("/prices", async (_req, res) => {
 
   const results = await Promise.allSettled(
     SUPPORTED_SYMBOLS.map(async (symbol) => {
-      // Use 1m candles for live price (most recent close = live price)
-      // Use 1d candles for daily change%
+      // Metals: use stooq.com for accurate spot price
+      if (STOOQ_SPOT[symbol]) {
+        const { price, changePct } = await fetchStooqPrice(STOOQ_SPOT[symbol]);
+        return { symbol, price, changePct };
+      }
+
+      // All others: use 1m candles for live price, 1d for daily change%
       const [minuteCandles, dailyCandles] = await Promise.allSettled([
         getCandles(symbol, "1m", 5),
         getCandles(symbol, "1d", 2),
@@ -24,29 +59,19 @@ router.get("/prices", async (_req, res) => {
       let price: number | null = null;
       let changePct: number | null = null;
 
-      // Live price from 1m data
       if (minuteCandles.status === "fulfilled" && minuteCandles.value.length > 0) {
-        const latest = minuteCandles.value[minuteCandles.value.length - 1];
-        price = latest.close;
+        price = minuteCandles.value[minuteCandles.value.length - 1].close;
       }
-
-      // Fallback to 1d if 1m unavailable
       if (price === null && dailyCandles.status === "fulfilled" && dailyCandles.value.length > 0) {
         price = dailyCandles.value[dailyCandles.value.length - 1].close;
       }
 
-      // Daily change%: today's live price vs yesterday's close
       if (dailyCandles.status === "fulfilled" && dailyCandles.value.length >= 2) {
         const prevClose = dailyCandles.value[dailyCandles.value.length - 2].close;
-        if (price !== null && prevClose > 0) {
-          changePct = ((price - prevClose) / prevClose) * 100;
-        }
+        if (price !== null && prevClose > 0) changePct = ((price - prevClose) / prevClose) * 100;
       } else if (dailyCandles.status === "fulfilled" && dailyCandles.value.length === 1) {
-        // Only today's candle: use open vs close
         const today = dailyCandles.value[0];
-        if (price !== null && today.open > 0) {
-          changePct = ((price - today.open) / today.open) * 100;
-        }
+        if (price !== null && today.open > 0) changePct = ((price - today.open) / today.open) * 100;
       }
 
       return { symbol, price, changePct };

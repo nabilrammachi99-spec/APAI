@@ -6,6 +6,7 @@ import signalsRouter from "./signals.js";
 import pricesRouter from "./prices.js";
 import aiRouter from "./ai.js";
 import allSignalsRouter from "./allsignals.js";
+import deepAnalysisRouter from "./deep-analysis.js";
 
 const router: IRouter = Router();
 
@@ -16,5 +17,6 @@ router.use(analysisRouter);
 router.use(signalsRouter);
 router.use(aiRouter);
 router.use(allSignalsRouter);
+router.use(deepAnalysisRouter);
 
 export default router;
