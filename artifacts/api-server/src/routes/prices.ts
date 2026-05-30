@@ -12,6 +12,38 @@ const STOOQ_SPOT: Record<string, string> = {
   XAGUSD: "xagusd",
 };
 
+// Crypto: Kraken public API (not geo-blocked, real-time prices)
+// Maps our symbol → Kraken pair name → Kraken response key
+const KRAKEN_CRYPTO: { sym: string; pair: string; resultKey: string }[] = [
+  { sym: "BTCUSD", pair: "XBTUSD",  resultKey: "XXBTZUSD" },
+  { sym: "ETHUSD", pair: "ETHUSD",  resultKey: "XETHZUSD" },
+];
+
+async function fetchKrakenPrices(): Promise<Record<string, { price: number | null; changePct: number | null }>> {
+  try {
+    const pairs = KRAKEN_CRYPTO.map(c => c.pair).join(",");
+    const res = await fetch(`https://api.kraken.com/0/public/Ticker?pair=${pairs}`, {
+      signal: AbortSignal.timeout(5000),
+      headers: { "User-Agent": "Mozilla/5.0" },
+    });
+    if (!res.ok) return {};
+    const data = await res.json() as { result?: Record<string, { c: string[]; o: string }> };
+    const out: Record<string, { price: number | null; changePct: number | null }> = {};
+    for (const { sym, resultKey } of KRAKEN_CRYPTO) {
+      const entry = data.result?.[resultKey];
+      if (!entry) continue;
+      const price = parseFloat(entry.c?.[0] ?? "");
+      const open  = parseFloat(entry.o ?? "");
+      if (isNaN(price) || price <= 0) continue;
+      const changePct = !isNaN(open) && open > 0 ? ((price - open) / open) * 100 : null;
+      out[sym] = { price, changePct };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
 async function fetchStooqPrice(sym: string): Promise<{ price: number | null; changePct: number | null }> {
   try {
     const res = await fetch(
@@ -42,8 +74,16 @@ router.get("/prices", async (_req, res) => {
     return;
   }
 
+  // Fetch Kraken crypto prices in one batch call (faster & more real-time)
+  const krakenData = await fetchKrakenPrices();
+
   const results = await Promise.allSettled(
     SUPPORTED_SYMBOLS.map(async (symbol) => {
+      // Crypto: use Kraken real-time prices (more accurate than Yahoo Finance)
+      if (krakenData[symbol]) {
+        return { symbol, ...krakenData[symbol] };
+      }
+
       // Metals: use stooq.com for accurate spot price
       if (STOOQ_SPOT[symbol]) {
         const { price, changePct } = await fetchStooqPrice(STOOQ_SPOT[symbol]);

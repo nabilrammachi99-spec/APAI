@@ -6,6 +6,8 @@ import AuthModal, { getStoredUser, clearUser } from "./AuthModal";
 import type { UserProfile } from "./AuthModal";
 import TickerBar from "./TickerBar";
 import DeepAnalysis from "./DeepAnalysis";
+import LandingPage from "./LandingPage";
+import SignalAlert from "./SignalAlert";
 import { t } from "./i18n";
 import type { Lang } from "./i18n";
 
@@ -102,6 +104,11 @@ type MobileTab = "chart" | "analysis" | "chat" | "signals";
 
 // ─── App ─────────────────────────────────────────────────────────────────────
 export default function App() {
+  // ── Entry gate: show landing page until user enters ────────────────────────
+  const [entered, setEntered] = useState<boolean>(() =>
+    !!localStorage.getItem("apai_entered") || !!getStoredUser()
+  );
+
   const [instruments, setInstruments] = useState<Record<string, Instrument>>(makeInitial);
   const [selected,    setSelected]    = useState("BTCUSD");
   const [activeTf,    setActiveTf]    = useState<TF>("1h");
@@ -132,7 +139,23 @@ export default function App() {
     setShowLangMenu(false);
   };
 
-  const handleSignOut = () => { clearUser(); setUser(null); };
+  const handleEnterApp = (u: UserProfile | null) => {
+    if (u) setUser(u);
+    localStorage.setItem("apai_entered", "1");
+    setEntered(true);
+  };
+
+  const handleSignOut = () => {
+    clearUser();
+    setUser(null);
+    localStorage.removeItem("apai_entered");
+    setEntered(false);
+  };
+
+  // Show landing page if not yet entered
+  if (!entered) {
+    return <LandingPage lang={lang} onEnter={handleEnterApp} />;
+  }
 
   const isRtl = lang === "ar";
 
@@ -591,9 +614,17 @@ export default function App() {
           symbol={selected}
           display={selInst.display}
           decimals={getDecimals(selected)}
+          lang={lang}
           onClose={() => setShowDeep(false)}
         />
       )}
+
+      <SignalAlert
+        onSelect={(sym, tf) => {
+          handleSelect(sym);
+          setActiveTf(tf as TF);
+        }}
+      />
 
       {/* ── Ticker Bar ──────────────────────────────────────────────────── */}
       <TickerBar items={tickerItems} onSelect={handleSelectFromTicker} />

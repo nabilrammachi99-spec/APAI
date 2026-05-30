@@ -24,6 +24,7 @@ interface Props {
   symbol: string;
   display: string;
   decimals: number;
+  lang?: "en" | "fr" | "ar";
   onClose: () => void;
 }
 
@@ -40,7 +41,7 @@ function sigIcon(sig: string) {
   return sig === "BUY" ? "▲" : sig === "SELL" ? "▼" : "◆";
 }
 
-export default function DeepAnalysis({ symbol, display, decimals, onClose }: Props) {
+export default function DeepAnalysis({ symbol, display, decimals, lang = "en", onClose }: Props) {
   const [loading, setLoading]     = useState(true);
   const [result, setResult]       = useState<DeepResult | null>(null);
   const [error, setError]         = useState<string | null>(null);
@@ -80,7 +81,7 @@ export default function DeepAnalysis({ symbol, display, decimals, onClose }: Pro
       const res = await fetch("/api/ai/deep-analysis", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ symbol: data.symbol, timeframes: data.timeframes, overall: data.overall }),
+        body: JSON.stringify({ symbol: data.symbol, timeframes: data.timeframes, overall: data.overall, lang }),
       });
       if (!res.ok || !res.body) { setAiLoading(false); return; }
       const reader = res.body.getReader();

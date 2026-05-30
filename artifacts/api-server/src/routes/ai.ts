@@ -200,8 +200,9 @@ router.post("/ai/quick-analysis", async (req, res) => {
 router.post("/ai/deep-analysis", async (req, res) => {
   if (!MISTRAL_KEY) { res.status(503).json({ error: "AI not configured." }); return; }
 
-  const { symbol, timeframes, overall } = req.body as {
+  const { symbol, timeframes, overall, lang } = req.body as {
     symbol: string;
+    lang?: "en" | "fr" | "ar";
     timeframes: {
       interval: string; signal: string; confidence: number;
       indicators: Record<string, number | null>;
@@ -211,6 +212,12 @@ router.post("/ai/deep-analysis", async (req, res) => {
   };
 
   if (!symbol) { res.status(400).json({ error: "symbol required" }); return; }
+
+  const langInstruction = lang === "fr"
+    ? "\n\nRépondez ENTIÈREMENT en français. Tous les termes techniques doivent être expliqués en français."
+    : lang === "ar"
+    ? "\n\nأجب بالكامل باللغة العربية. اشرح جميع المصطلحات التقنية بالعربية."
+    : "";
 
   res.setHeader("Content-Type", "text/event-stream");
   res.setHeader("Cache-Control", "no-cache");
@@ -244,7 +251,7 @@ Write a structured professional deep analysis. Cover:
 7. **Trade Setup** — entry rationale, why these specific TP/SL levels, risk context
 8. **Final Verdict** — conviction level, conditions that would invalidate setup
 
-Be direct, professional, and specific to the data. 8-10 sentences total. Use **bold** for key terms.`;
+Be direct, professional, and specific to the data. 8-10 sentences total. Use **bold** for key terms.${langInstruction}`;
 
   try {
     const response = await fetch(`${MISTRAL_BASE}/chat/completions`, {
