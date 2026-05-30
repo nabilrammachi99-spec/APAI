@@ -399,7 +399,7 @@ export default function App() {
 
       {/* Chart */}
       <div className="t-chart-container">
-        <CandleChart candles={candles} symbol={selected} interval={activeTf} chartType={chartType} />
+        <CandleChart candles={candles} symbol={selected} interval={activeTf} chartType={chartType} price={selRow?.displayPrice ?? selRow?.price ?? null} />
       </div>
 
       {/* Indicator bar */}

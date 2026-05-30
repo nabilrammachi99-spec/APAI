@@ -1,0 +1,51 @@
+Make these 6 improvements to the existing app. 
+Do NOT rewrite anything. Only add/modify:
+
+1. CHART PANELS: Maximum 2 sub-panels below chart.
+   - Panel 1: Volume (always visible)
+   - Panel 2: Toggle between RSI and MACD (button to switch)
+   - Remove any 3rd panel completely
+
+2. CHART STYLE: Redesign to match TradingView exactly like this:
+   - Chart background: #131722
+   - Bullish candles: #26a69a / Bearish: #ef5350
+   - Grid lines: rgba(42,46,57,0.5)
+   - Top-left: OHLC values updating on crosshair move
+   - Top-left: BID price (red SELL box) + ASK price (green BUY box)
+   - Right axis: current price highlighted label
+   - Crosshair: dashed lines, dark label background
+
+3. LANGUAGES: Add EN / FR / AR language toggle.
+   - All AI analysis text in selected language
+   - All chatbot responses in selected language  
+   - Arabic: apply RTL direction to text
+   - Language selector visible in analysis panel and chat
+
+4. LOGIN PAGE: Replace any modal with a full-page /login route.
+   - Redirect here if user not authenticated
+   - Left side: APAI logo + dark animated background
+   - Right side: Sign In / Register tabs with form
+   - After login: redirect to main app
+
+5. DEEP ANALYSIS: Add "🔬 Deep Analysis" button on chart page.
+   When clicked shows:
+   - Detected patterns drawn directly on chart as overlays
+   - Pattern proof card: name, confidence %, description, 
+     win rate, price target, invalidation level
+   - Full AI opinion: market structure, volume analysis,
+     Bull % vs Bear % probability, entry zone, 
+     Stop Loss, TP1, TP2, TP3, Risk/Reward ratio
+   - Final verdict: STRONG BUY / BUY / NEUTRAL / SELL / STRONG SELL
+
+6. SUBSCRIPTION SYSTEM:
+   - Free users: 5 AI analyses total, then show upgrade modal
+   - Plans:
+     * Découverte: FREE (5 analyses lifetime)
+     * Partner 10 jours: $10
+     * Partner Mensuel: $25/month
+     * Partner Annuel: $80/year (saves $220)
+   - /pricing page with comparison table
+   - Upgrade modal appears automatically after 5th analysis
+   - Manual payment for now: WhatsApp/contact button
+   - Admin route to activate subscription manually
+   - Track analyses_used per user in database

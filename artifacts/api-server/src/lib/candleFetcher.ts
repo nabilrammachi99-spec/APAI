@@ -24,7 +24,7 @@ const YAHOO_MAP: Record<string, string> = {
   GBPUSD: "GBPUSD=X",
   USDJPY: "USDJPY=X",
   USDCAD: "USDCAD=X",
-  // Metals
+  // Metals — gold/silver futures (spot equivalent, real-time)
   XAUUSD: "GC=F",
   XAGUSD: "SI=F",
   // Stocks

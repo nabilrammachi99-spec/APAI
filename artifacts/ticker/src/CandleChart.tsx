@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   createChart,
   CandlestickSeries,
@@ -26,9 +26,17 @@ interface Props {
   symbol: string;
   interval: string;
   chartType?: ChartType;
+  price?: number | null;
 }
 
-// ── Indicator math ────────────────────────────────────────────────────────────
+// ── Helpers ───────────────────────────────────────────────────────────────────
+function symDecimals(sym: string): number {
+  if (["BTCUSD"].includes(sym)) return 2;
+  if (["ETHUSD","XAUUSD","XAGUSD","AAPL","MSFT","TSLA","NVDA","AMZN","SPY","QQQ"].includes(sym)) return 2;
+  if (sym === "USDJPY") return 3;
+  return 5;
+}
+
 function ema(values: number[], period: number): (number | null)[] {
   const k = 2 / (period + 1);
   const out: (number | null)[] = new Array(values.length).fill(null);
@@ -51,15 +59,14 @@ function computeRSI(closes: number[], period = 14): (number | null)[] {
     if (d >= 0) avgGain += d; else avgLoss += Math.abs(d);
   }
   avgGain /= period; avgLoss /= period;
-  if (avgLoss === 0) { out[period] = 100; }
-  else out[period] = 100 - (100 / (1 + avgGain / avgLoss));
+  out[period] = avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
   for (let i = period + 1; i < closes.length; i++) {
     const d = closes[i] - closes[i - 1];
     const gain = d >= 0 ? d : 0;
     const loss = d < 0 ? Math.abs(d) : 0;
     avgGain = (avgGain * (period - 1) + gain) / period;
     avgLoss = (avgLoss * (period - 1) + loss) / period;
-    out[i] = avgLoss === 0 ? 100 : 100 - (100 / (1 + avgGain / avgLoss));
+    out[i] = avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
   }
   return out;
 }
@@ -74,38 +81,63 @@ function computeMACD(closes: number[]): {
   );
   const macdNonNull = macd.map(v => v ?? 0);
   const sig9 = ema(macdNonNull, 9);
-  const firstMacdIdx = macd.findIndex(v => v !== null);
-  const signal = sig9.map((v, i) => (i < firstMacdIdx + 8 ? null : v));
+  const firstIdx = macd.findIndex(v => v !== null);
+  const signal = sig9.map((v, i) => (i < firstIdx + 8 ? null : v));
   const hist = macd.map((m, i) => m !== null && signal[i] !== null ? m - signal[i]! : null);
   return { macd, signal, hist };
 }
 
-// Heikin Ashi transformation
 function toHeikinAshi(candles: Candle[]): Candle[] {
   const ha: Candle[] = [];
   for (let i = 0; i < candles.length; i++) {
     const c = candles[i];
     const haClose = (c.open + c.high + c.low + c.close) / 4;
-    const haOpen = i === 0
-      ? (c.open + c.close) / 2
-      : (ha[i - 1].open + ha[i - 1].close) / 2;
-    const haHigh = Math.max(c.high, haOpen, haClose);
-    const haLow = Math.min(c.low, haOpen, haClose);
-    ha.push({ time: c.time, open: haOpen, high: haHigh, low: haLow, close: haClose, volume: c.volume });
+    const haOpen = i === 0 ? (c.open + c.close) / 2 : (ha[i - 1].open + ha[i - 1].close) / 2;
+    ha.push({ time: c.time, open: haOpen, high: Math.max(c.high, haOpen, haClose), low: Math.min(c.low, haOpen, haClose), close: haClose, volume: c.volume });
   }
   return ha;
 }
 
-// ── Chart component ───────────────────────────────────────────────────────────
-export default function CandleChart({ candles, symbol, interval, chartType = "candlestick" }: Props) {
-  const mainRef = useRef<HTMLDivElement>(null);
-  const rsiRef  = useRef<HTMLDivElement>(null);
-  const macdRef = useRef<HTMLDivElement>(null);
+// TradingView color scheme
+const TV = {
+  bg:         "#131722",
+  bgPanel:    "#0e1117",
+  grid:       "rgba(42,46,57,0.5)",
+  text:       "#787b86",
+  border:     "#2a2e39",
+  upCandle:   "#26a69a",
+  downCandle: "#ef5350",
+  upWick:     "#26a69a",
+  downWick:   "#ef5350",
+  crosshair:  "#758696",
+  labelBg:    "#1c2130",
+};
 
-  const mainChartRef   = useRef<IChartApi | null>(null);
-  const rsiChartRef    = useRef<IChartApi | null>(null);
-  const macdChartRef   = useRef<IChartApi | null>(null);
-  const syncingRef     = useRef(false);
+const CHART_BASE = {
+  layout: { background: { color: TV.bg }, textColor: TV.text, fontSize: 10 },
+  grid: { vertLines: { color: TV.grid }, horzLines: { color: TV.grid } },
+  crosshair: {
+    mode: 1,
+    vertLine: { color: TV.crosshair, labelBackgroundColor: TV.labelBg, style: 3 },
+    horzLine: { color: TV.crosshair, labelBackgroundColor: TV.labelBg, style: 3 },
+  },
+  handleScroll: true,
+  handleScale: true,
+} as const;
+
+// ── Component ──────────────────────────────────────────────────────────────────
+export default function CandleChart({ candles, symbol, interval, chartType = "candlestick", price }: Props) {
+  const [indMode, setIndMode] = useState<"rsi" | "macd">("rsi");
+
+  const mainRef = useRef<HTMLDivElement>(null);
+  const volRef  = useRef<HTMLDivElement>(null);
+  const indRef  = useRef<HTMLDivElement>(null);
+  const ohlcRef = useRef<HTMLDivElement>(null);
+
+  const mainChartRef = useRef<IChartApi | null>(null);
+  const volChartRef  = useRef<IChartApi | null>(null);
+  const indChartRef  = useRef<IChartApi | null>(null);
+  const syncingRef   = useRef(false);
 
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const lineSeriesRef   = useRef<ISeriesApi<"Line"> | null>(null);
@@ -114,172 +146,179 @@ export default function CandleChart({ candles, symbol, interval, chartType = "ca
   const ema21Ref        = useRef<ISeriesApi<"Line"> | null>(null);
   const ema50Ref        = useRef<ISeriesApi<"Line"> | null>(null);
   const ema200Ref       = useRef<ISeriesApi<"Line"> | null>(null);
-  const volRef          = useRef<ISeriesApi<"Histogram"> | null>(null);
-  const rsiLineRef      = useRef<ISeriesApi<"Line"> | null>(null);
-  const rsiOBRef        = useRef<ISeriesApi<"Line"> | null>(null);
-  const rsiOSRef        = useRef<ISeriesApi<"Line"> | null>(null);
-  const macdLineRef     = useRef<ISeriesApi<"Line"> | null>(null);
-  const macdSigRef      = useRef<ISeriesApi<"Line"> | null>(null);
-  const macdHistRef     = useRef<ISeriesApi<"Histogram"> | null>(null);
 
-  const CHART_OPTS = {
-    layout: { background: { color: "#0a0f1c" }, textColor: "#4a5568", fontSize: 10 },
-    grid: { vertLines: { color: "#0f1925" }, horzLines: { color: "#0f1925" } },
-    crosshair: {
-      vertLine: { color: "#2d4a6b", labelBackgroundColor: "#1e2d40" },
-      horzLine: { color: "#2d4a6b", labelBackgroundColor: "#1e2d40" },
-    },
-    handleScroll: true,
-    handleScale: true,
-  };
+  const volSeriesRef  = useRef<ISeriesApi<"Histogram"> | null>(null);
 
-  // ── Create all 3 charts ────────────────────────────────────────────────────
+  const rsiLineRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const rsiOBRef   = useRef<ISeriesApi<"Line"> | null>(null);
+  const rsiOSRef   = useRef<ISeriesApi<"Line"> | null>(null);
+  const macdLineRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const macdSigRef  = useRef<ISeriesApi<"Line"> | null>(null);
+  const macdHistRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+
+  // ── Create charts once ───────────────────────────────────────────────────
   useEffect(() => {
-    if (!mainRef.current || !rsiRef.current || !macdRef.current) return;
+    if (!mainRef.current || !volRef.current || !indRef.current) return;
 
-    // MAIN chart
+    // Helper to remove TradingView watermark link from a container
+    const removeWatermark = (el: HTMLElement) => {
+      const obs = new MutationObserver(() => {
+        el.querySelectorAll("a").forEach(a => { a.style.display = "none"; });
+      });
+      obs.observe(el, { childList: true, subtree: true });
+      el.querySelectorAll("a").forEach(a => { a.style.display = "none"; });
+      return obs;
+    };
+
+    // ── Main chart ─────────────────────────────────────────────────────────
     const main = createChart(mainRef.current, {
-      ...CHART_OPTS,
-      rightPriceScale: { borderColor: "#1a2535", scaleMargins: { top: 0.08, bottom: 0.22 } },
-      timeScale: { borderColor: "#1a2535", timeVisible: true, secondsVisible: false, visible: false },
+      ...CHART_BASE,
+      rightPriceScale: {
+        borderColor: TV.border,
+        scaleMargins: { top: 0.08, bottom: 0.04 },
+      },
+      timeScale: { borderColor: TV.border, timeVisible: true, secondsVisible: false, visible: false },
     });
     mainChartRef.current = main;
+    const obsMain = removeWatermark(mainRef.current);
 
-    // Candlestick series (used for candlestick + heikin-ashi)
     candleSeriesRef.current = main.addSeries(CandlestickSeries, {
-      upColor: "#00e676", downColor: "#f44336",
+      upColor: TV.upCandle, downColor: TV.downCandle,
       borderVisible: false,
-      wickUpColor: "#00e676", wickDownColor: "#f44336",
+      wickUpColor: TV.upWick, wickDownColor: TV.downWick,
     } as CandlestickSeriesOptions);
 
-    // Line series (used for "line" type)
     lineSeriesRef.current = main.addSeries(LineSeries, {
       color: "#38bdf8", lineWidth: 2,
       priceLineVisible: true, lastValueVisible: true,
     } as LineSeriesOptions);
 
-    // Area series (used for "area" type)
     areaSeriesRef.current = main.addSeries(AreaSeries, {
       lineColor: "#38bdf8", topColor: "#38bdf820", bottomColor: "#38bdf800",
       lineWidth: 2, priceLineVisible: true, lastValueVisible: true,
     } as AreaSeriesOptions);
 
-    volRef.current = main.addSeries(HistogramSeries, {
-      color: "#1e3a5f", priceFormat: { type: "volume" }, priceScaleId: "vol",
-    } as HistogramSeriesOptions);
-    main.priceScale("vol").applyOptions({ scaleMargins: { top: 0.78, bottom: 0 } });
+    ema9Ref.current   = main.addSeries(LineSeries, { color: "#2196f3",   lineWidth: 1, priceLineVisible: false, lastValueVisible: false } as LineSeriesOptions);
+    ema21Ref.current  = main.addSeries(LineSeries, { color: "#ff9800",   lineWidth: 1, priceLineVisible: false, lastValueVisible: false } as LineSeriesOptions);
+    ema50Ref.current  = main.addSeries(LineSeries, { color: "#9c27b0",   lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false } as LineSeriesOptions);
+    ema200Ref.current = main.addSeries(LineSeries, { color: "#f44336",   lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false } as LineSeriesOptions);
 
-    ema9Ref.current   = main.addSeries(LineSeries, { color: "#38bdf8", lineWidth: 1, priceLineVisible: false, lastValueVisible: false } as LineSeriesOptions);
-    ema21Ref.current  = main.addSeries(LineSeries, { color: "#f59e0b", lineWidth: 1, priceLineVisible: false, lastValueVisible: false } as LineSeriesOptions);
-    ema50Ref.current  = main.addSeries(LineSeries, { color: "#a78bfa", lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false } as LineSeriesOptions);
-    ema200Ref.current = main.addSeries(LineSeries, { color: "#ef4444", lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false } as LineSeriesOptions);
-
-    // RSI chart
-    const rsi = createChart(rsiRef.current, {
-      ...CHART_OPTS,
+    // ── Volume chart ───────────────────────────────────────────────────────
+    const volChart = createChart(volRef.current, {
+      ...CHART_BASE,
       rightPriceScale: {
-        borderColor: "#1a2535",
-        scaleMargins: { top: 0.08, bottom: 0.08 },
-        autoScale: true,
+        borderColor: TV.border, scaleMargins: { top: 0.1, bottom: 0 },
+        visible: true, autoScale: true,
       },
-      timeScale: { borderColor: "#1a2535", timeVisible: true, secondsVisible: false, visible: false },
+      timeScale: { borderColor: TV.border, timeVisible: true, secondsVisible: false, visible: false },
     });
-    rsiChartRef.current = rsi;
+    volChartRef.current = volChart;
+    const obsVol = removeWatermark(volRef.current);
 
-    rsiLineRef.current = rsi.addSeries(LineSeries, {
-      color: "#06b6d4", lineWidth: 1.5, priceLineVisible: false, lastValueVisible: true,
+    volSeriesRef.current = volChart.addSeries(HistogramSeries, {
+      color: "#26a69a50",
+      priceFormat: { type: "volume" },
+      priceScaleId: "right",
+    } as HistogramSeriesOptions);
+
+    // ── Indicator chart (RSI / MACD) ───────────────────────────────────────
+    const indChart = createChart(indRef.current, {
+      ...CHART_BASE,
+      rightPriceScale: {
+        borderColor: TV.border, scaleMargins: { top: 0.1, bottom: 0.1 }, autoScale: true,
+      },
+      timeScale: { borderColor: TV.border, timeVisible: true, secondsVisible: false, visible: true },
+    });
+    indChartRef.current = indChart;
+    const obsInd = removeWatermark(indRef.current);
+
+    // RSI series
+    rsiLineRef.current = indChart.addSeries(LineSeries, {
+      color: "#b39ddb", lineWidth: 1.5,
+      priceLineVisible: false, lastValueVisible: true,
       priceFormat: { type: "price", precision: 2, minMove: 0.01 },
     } as LineSeriesOptions);
-
-    rsiOBRef.current = rsi.addSeries(LineSeries, {
-      color: "#f4433640", lineWidth: 1, priceLineVisible: false, lastValueVisible: false, lineStyle: 2,
+    rsiOBRef.current = indChart.addSeries(LineSeries, {
+      color: "#ef535050", lineWidth: 1, priceLineVisible: false, lastValueVisible: false, lineStyle: 2,
     } as LineSeriesOptions);
-    rsiOSRef.current = rsi.addSeries(LineSeries, {
-      color: "#00e67640", lineWidth: 1, priceLineVisible: false, lastValueVisible: false, lineStyle: 2,
+    rsiOSRef.current = indChart.addSeries(LineSeries, {
+      color: "#26a69a50", lineWidth: 1, priceLineVisible: false, lastValueVisible: false, lineStyle: 2,
     } as LineSeriesOptions);
 
-    // MACD chart
-    const macd = createChart(macdRef.current, {
-      ...CHART_OPTS,
-      rightPriceScale: { borderColor: "#1a2535", scaleMargins: { top: 0.1, bottom: 0.1 } },
-      timeScale: { borderColor: "#1a2535", timeVisible: true, secondsVisible: false, visible: true },
-    });
-    macdChartRef.current = macd;
-
-    macdHistRef.current = macd.addSeries(HistogramSeries, {
-      color: "#3b82f6", priceFormat: { type: "price", precision: 4 }, priceScaleId: "right",
+    // MACD series
+    macdHistRef.current = indChart.addSeries(HistogramSeries, {
+      priceFormat: { type: "price", precision: 5 }, priceScaleId: "right",
     } as HistogramSeriesOptions);
-    macdLineRef.current = macd.addSeries(LineSeries, {
-      color: "#38bdf8", lineWidth: 1.5, priceLineVisible: false, lastValueVisible: true,
-      priceFormat: { type: "price", precision: 4, minMove: 0.0001 },
+    macdLineRef.current = indChart.addSeries(LineSeries, {
+      color: "#2196f3", lineWidth: 1.5, priceLineVisible: false, lastValueVisible: true,
+      priceFormat: { type: "price", precision: 5, minMove: 0.00001 },
     } as LineSeriesOptions);
-    macdSigRef.current = macd.addSeries(LineSeries, {
-      color: "#f59e0b", lineWidth: 1.5, priceLineVisible: false, lastValueVisible: true,
-      priceFormat: { type: "price", precision: 4, minMove: 0.0001 },
+    macdSigRef.current = indChart.addSeries(LineSeries, {
+      color: "#ff9800", lineWidth: 1.5, priceLineVisible: false, lastValueVisible: true,
+      priceFormat: { type: "price", precision: 5, minMove: 0.00001 },
     } as LineSeriesOptions);
 
-    // ── Sync time ranges ─────────────────────────────────────────────────────
-    const syncRange = (source: IChartApi, ...targets: IChartApi[]) => {
-      source.timeScale().subscribeVisibleLogicalRangeChange((range: LogicalRange | null) => {
+    // ── Crosshair OHLC display ─────────────────────────────────────────────
+    const dec = symDecimals(symbol);
+    main.subscribeCrosshairMove(param => {
+      if (!ohlcRef.current) return;
+      if (!param.time || !candleSeriesRef.current) {
+        ohlcRef.current.innerHTML = "";
+        return;
+      }
+      type OHLCData = { open?: number; high?: number; low?: number; close?: number; value?: number };
+      const d = param.seriesData.get(candleSeriesRef.current) as OHLCData | undefined;
+      if (!d || d.open === undefined) {
+        // Try line/area series
+        const ld = param.seriesData.get(lineSeriesRef.current!) as OHLCData | undefined
+          || param.seriesData.get(areaSeriesRef.current!) as OHLCData | undefined;
+        if (ld?.value !== undefined) {
+          ohlcRef.current.innerHTML = `<span style="color:#aaa">C</span> <b style="color:#e2e8f0">${ld.value.toFixed(dec)}</b>`;
+        }
+        return;
+      }
+      const col = (d.close ?? 0) >= (d.open ?? 0) ? TV.upCandle : TV.downCandle;
+      ohlcRef.current.innerHTML = [
+        `<span style="color:#758696">O</span>&nbsp;<b style="color:${col}">${(d.open ?? 0).toFixed(dec)}</b>`,
+        `<span style="color:#758696">H</span>&nbsp;<b style="color:${TV.upCandle}">${(d.high ?? 0).toFixed(dec)}</b>`,
+        `<span style="color:#758696">L</span>&nbsp;<b style="color:${TV.downCandle}">${(d.low ?? 0).toFixed(dec)}</b>`,
+        `<span style="color:#758696">C</span>&nbsp;<b style="color:${col}">${(d.close ?? 0).toFixed(dec)}</b>`,
+      ].join("&nbsp;&nbsp;");
+    });
+
+    // ── Time-scale sync ────────────────────────────────────────────────────
+    const charts = [main, volChart, indChart];
+    charts.forEach((src, si) => {
+      src.timeScale().subscribeVisibleLogicalRangeChange((range: LogicalRange | null) => {
         if (syncingRef.current || !range) return;
         syncingRef.current = true;
-        for (const t of targets) t.timeScale().setVisibleLogicalRange(range);
+        charts.forEach((tgt, ti) => { if (ti !== si) tgt.timeScale().setVisibleLogicalRange(range); });
         syncingRef.current = false;
-      });
-    };
-
-    syncRange(main, rsi, macd);
-    syncRange(rsi, main, macd);
-    syncRange(macd, main, rsi);
-
-    // ── Sync crosshair ───────────────────────────────────────────────────────
-    const chartSeriesPairs: [IChartApi, ISeriesApi<"Candlestick"> | ISeriesApi<"Line"> | ISeriesApi<"Histogram">][] = [
-      [main, candleSeriesRef.current!],
-      [rsi,  rsiLineRef.current!],
-      [macd, macdHistRef.current!],
-    ];
-    chartSeriesPairs.forEach(([src, _]) => {
-      src.subscribeCrosshairMove(param => {
-        if (!param.time) return;
-        for (const [tgt, tgtSeries] of chartSeriesPairs) {
-          if (tgt !== src && tgtSeries) {
-            try {
-              tgt.setCrosshairPosition(
-                (param.seriesData.values().next().value as { value?: number } | undefined)?.value ?? 0,
-                param.time,
-                tgtSeries as ISeriesApi<"Line">,
-              );
-            } catch { /* ignore */ }
-          }
-        }
       });
     });
 
-    // ── Resize observer ──────────────────────────────────────────────────────
-    const resize = (container: HTMLDivElement, chart: IChartApi) => {
-      chart.applyOptions({ width: container.clientWidth, height: container.clientHeight });
-    };
+    // ── Resize ─────────────────────────────────────────────────────────────
     const obs = new ResizeObserver(() => {
-      if (mainRef.current) resize(mainRef.current, main);
-      if (rsiRef.current)  resize(rsiRef.current, rsi);
-      if (macdRef.current) resize(macdRef.current, macd);
+      if (mainRef.current) main.applyOptions({ width: mainRef.current.clientWidth, height: mainRef.current.clientHeight });
+      if (volRef.current)  volChart.applyOptions({ width: volRef.current.clientWidth, height: volRef.current.clientHeight });
+      if (indRef.current)  indChart.applyOptions({ width: indRef.current.clientWidth, height: indRef.current.clientHeight });
     });
     if (mainRef.current) obs.observe(mainRef.current);
 
     return () => {
-      obs.disconnect();
-      main.remove(); rsi.remove(); macd.remove();
-      mainChartRef.current = rsiChartRef.current = macdChartRef.current = null;
-      candleSeriesRef.current = null; lineSeriesRef.current = null; areaSeriesRef.current = null;
-      ema9Ref.current = null; ema21Ref.current = null; ema50Ref.current = null; ema200Ref.current = null;
-      volRef.current = null;
-      rsiLineRef.current = null; rsiOBRef.current = null; rsiOSRef.current = null;
-      macdLineRef.current = null; macdSigRef.current = null; macdHistRef.current = null;
+      obs.disconnect(); obsMain.disconnect(); obsVol.disconnect(); obsInd.disconnect();
+      main.remove(); volChart.remove(); indChart.remove();
+      mainChartRef.current = volChartRef.current = indChartRef.current = null;
+      candleSeriesRef.current = lineSeriesRef.current = areaSeriesRef.current = null;
+      ema9Ref.current = ema21Ref.current = ema50Ref.current = ema200Ref.current = null;
+      volSeriesRef.current = null;
+      rsiLineRef.current = rsiOBRef.current = rsiOSRef.current = null;
+      macdLineRef.current = macdSigRef.current = macdHistRef.current = null;
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // ── Push data when candles / chartType change ──────────────────────────────
+  // ── Push data ────────────────────────────────────────────────────────────
   useEffect(() => {
     if (!candleSeriesRef.current || candles.length === 0) return;
 
@@ -293,12 +332,8 @@ export default function CandleChart({ candles, symbol, interval, chartType = "ca
       vals.map((v, i) => ({ time: times[i], value: v ?? undefined }))
         .filter((d): d is { time: Time; value: number } => d.value !== undefined);
 
-    // ── Choose what to show based on chartType ─────────────────────────────
+    // ── Main series ────────────────────────────────────────────────────────
     const isCandle = chartType === "candlestick" || chartType === "heikin-ashi";
-    const isLine   = chartType === "line";
-    const isArea   = chartType === "area";
-
-    // Apply Heikin Ashi transformation if needed
     const displayCandles = chartType === "heikin-ashi" ? toHeikinAshi(unique) : unique;
 
     if (isCandle) {
@@ -307,20 +342,15 @@ export default function CandleChart({ candles, symbol, interval, chartType = "ca
       );
       lineSeriesRef.current?.setData([]);
       areaSeriesRef.current?.setData([]);
-    } else if (isLine) {
+    } else if (chartType === "line") {
       candleSeriesRef.current?.setData([]);
       areaSeriesRef.current?.setData([]);
       lineSeriesRef.current?.setData(toLine(closes));
-    } else if (isArea) {
+    } else {
       candleSeriesRef.current?.setData([]);
       lineSeriesRef.current?.setData([]);
       areaSeriesRef.current?.setData(unique.map(c => ({ time: c.time as Time, value: c.close })));
     }
-
-    // Volume (always show)
-    volRef.current?.setData(
-      unique.map(c => ({ time: c.time as Time, value: c.volume, color: c.close >= c.open ? "#1e4a3f" : "#4a1e1e" }))
-    );
 
     // EMAs
     ema9Ref.current?.setData(toLine(ema(closes, 9)));
@@ -328,45 +358,131 @@ export default function CandleChart({ candles, symbol, interval, chartType = "ca
     ema50Ref.current?.setData(toLine(ema(closes, 50)));
     ema200Ref.current?.setData(toLine(ema(closes, 200)));
 
-    // RSI
-    const rsiVals = computeRSI(closes, 14);
-    rsiLineRef.current?.setData(toLine(rsiVals));
-    rsiOBRef.current?.setData(times.map(t => ({ time: t, value: 70 })));
-    rsiOSRef.current?.setData(times.map(t => ({ time: t, value: 30 })));
-    rsiChartRef.current?.priceScale("right").applyOptions({ autoScale: true });
-
-    // MACD
-    const { macd, signal, hist } = computeMACD(closes);
-    macdLineRef.current?.setData(toLine(macd));
-    macdSigRef.current?.setData(toLine(signal));
-    macdHistRef.current?.setData(
-      hist.map((v, i) => ({ time: times[i], value: v ?? 0, color: v !== null && v >= 0 ? "#00e67666" : "#f4433666" }))
-        .filter((_, i) => hist[i] !== null)
+    // ── Volume ─────────────────────────────────────────────────────────────
+    volSeriesRef.current?.setData(
+      unique.map(c => ({
+        time: c.time as Time,
+        value: c.volume,
+        color: c.close >= c.open ? "#26a69a55" : "#ef535055",
+      }))
     );
 
+    // ── Indicator ──────────────────────────────────────────────────────────
+    if (indMode === "rsi") {
+      // Clear MACD
+      macdHistRef.current?.setData([]);
+      macdLineRef.current?.setData([]);
+      macdSigRef.current?.setData([]);
+      // Set RSI
+      const rsiVals = computeRSI(closes, 14);
+      rsiLineRef.current?.setData(toLine(rsiVals));
+      rsiOBRef.current?.setData(times.map(t => ({ time: t, value: 70 })));
+      rsiOSRef.current?.setData(times.map(t => ({ time: t, value: 30 })));
+    } else {
+      // Clear RSI
+      rsiLineRef.current?.setData([]);
+      rsiOBRef.current?.setData([]);
+      rsiOSRef.current?.setData([]);
+      // Set MACD
+      const { macd, signal, hist } = computeMACD(closes);
+      macdLineRef.current?.setData(toLine(macd));
+      macdSigRef.current?.setData(toLine(signal));
+      macdHistRef.current?.setData(
+        hist.map((v, i) => ({ time: times[i], value: v ?? 0, color: (v ?? 0) >= 0 ? "#26a69a88" : "#ef535088" }))
+          .filter((_, i) => hist[i] !== null)
+      );
+    }
+
     mainChartRef.current?.timeScale().fitContent();
-  }, [candles, symbol, interval, chartType]);
+  }, [candles, symbol, interval, chartType, indMode]);
+
+  const dec = symDecimals(symbol);
+  const spread = price != null ? Math.max(price * 0.00015, Math.pow(10, -dec)) : 0;
+  const bid = price ?? null;
+  const ask = price != null ? price + spread : null;
 
   return (
-    <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column" }}>
+    <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column", background: TV.bg }}>
+
       {/* Main chart */}
-      <div ref={mainRef} style={{ flex: "0 0 58%", minHeight: 0 }} />
-      {/* RSI divider */}
-      <div style={{ height: 1, background: "#1a2535", flexShrink: 0 }}>
-        <span style={{ fontSize: 9, color: "#334155", fontFamily: "monospace", paddingLeft: 6, letterSpacing: 1 }}>
-          RSI 14
-        </span>
+      <div style={{ flex: "0 0 60%", position: "relative", minHeight: 0 }}>
+        <div ref={mainRef} style={{ width: "100%", height: "100%" }} />
+
+        {/* OHLC overlay — top left */}
+        <div
+          ref={ohlcRef}
+          style={{
+            position: "absolute", top: 6, left: 8,
+            fontSize: 11, fontFamily: "monospace", pointerEvents: "none",
+            zIndex: 10, color: "#787b86", letterSpacing: 0.5,
+            display: "flex", alignItems: "center", gap: 2,
+          }}
+        />
+
+        {/* BID / ASK boxes */}
+        {bid !== null && (
+          <div style={{ position: "absolute", top: 6, right: 56, display: "flex", gap: 4, pointerEvents: "none", zIndex: 10 }}>
+            <div style={{
+              background: "#ef535020", border: "1px solid #ef535066",
+              borderRadius: 3, padding: "2px 7px", fontSize: 10, fontWeight: 700,
+              color: "#ef5350", fontFamily: "monospace", letterSpacing: 0.5,
+            }}>
+              SELL&nbsp;{bid.toFixed(dec)}
+            </div>
+            <div style={{
+              background: "#26a69a20", border: "1px solid #26a69a66",
+              borderRadius: 3, padding: "2px 7px", fontSize: 10, fontWeight: 700,
+              color: "#26a69a", fontFamily: "monospace", letterSpacing: 0.5,
+            }}>
+              BUY&nbsp;{ask!.toFixed(dec)}
+            </div>
+          </div>
+        )}
+
+        {/* APAI brand — bottom left, replaces TV watermark */}
+        <div style={{
+          position: "absolute", bottom: 6, left: 8,
+          fontFamily: "monospace", fontSize: 11, fontWeight: 700, letterSpacing: 3,
+          color: "rgba(120,123,134,0.3)", pointerEvents: "none", zIndex: 10, userSelect: "none",
+        }}>
+          APAI
+        </div>
       </div>
-      {/* RSI chart */}
-      <div ref={rsiRef} style={{ flex: "0 0 20%", minHeight: 0 }} />
-      {/* MACD divider */}
-      <div style={{ height: 1, background: "#1a2535", flexShrink: 0 }}>
-        <span style={{ fontSize: 9, color: "#334155", fontFamily: "monospace", paddingLeft: 6, letterSpacing: 1 }}>
-          MACD 12·26·9
-        </span>
+
+      {/* Volume panel */}
+      <div style={{ flex: "0 0 14%", borderTop: `1px solid ${TV.border}`, minHeight: 0, display: "flex", flexDirection: "column" }}>
+        <div style={{ padding: "1px 8px", fontSize: 9, fontWeight: 700, color: "#475569", letterSpacing: 1.5, flexShrink: 0 }}>
+          VOLUME
+        </div>
+        <div ref={volRef} style={{ flex: 1, minHeight: 0 }} />
       </div>
-      {/* MACD chart */}
-      <div ref={macdRef} style={{ flex: "1 1 0", minHeight: 0 }} />
+
+      {/* Indicator panel — RSI / MACD toggle */}
+      <div style={{ flex: "1 1 0", borderTop: `1px solid ${TV.border}`, minHeight: 0, display: "flex", flexDirection: "column" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 4, padding: "2px 8px", flexShrink: 0 }}>
+          <button
+            onClick={() => setIndMode("rsi")}
+            style={{
+              background: indMode === "rsi" ? "#1e2a3a" : "transparent",
+              border: `1px solid ${indMode === "rsi" ? "#2196f3" : "#2a2e39"}`,
+              color: indMode === "rsi" ? "#2196f3" : "#475569",
+              fontFamily: "monospace", fontSize: 9, fontWeight: 700, letterSpacing: 1,
+              padding: "2px 8px", borderRadius: 3, cursor: "pointer",
+            }}
+          >RSI 14</button>
+          <button
+            onClick={() => setIndMode("macd")}
+            style={{
+              background: indMode === "macd" ? "#1e2a3a" : "transparent",
+              border: `1px solid ${indMode === "macd" ? "#ff9800" : "#2a2e39"}`,
+              color: indMode === "macd" ? "#ff9800" : "#475569",
+              fontFamily: "monospace", fontSize: 9, fontWeight: 700, letterSpacing: 1,
+              padding: "2px 8px", borderRadius: 3, cursor: "pointer",
+            }}
+          >MACD 12·26·9</button>
+        </div>
+        <div ref={indRef} style={{ flex: 1, minHeight: 0 }} />
+      </div>
     </div>
   );
 }
