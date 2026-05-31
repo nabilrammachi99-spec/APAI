@@ -1,0 +1,146 @@
+I need you to fix 6 critical issues in the APAI trading application. Apply ALL fixes carefully:
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+FIX 1 — XAU/USD PRICE SOURCE
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+The XAU/USD price is incorrect. The current stooq parser 
+is broken. Fix it completely:
+
+1. Use this stooq URL for XAU spot price:
+   https://stooq.com/q/l/?s=xauusd&f=sd2t2ohlcv&e=csv
+
+2. The response may have Windows line endings (\r\n).
+   Trim all whitespace and \r before splitting.
+
+3. The CSV may have only 1 data line (no header).
+   Do NOT require lines.length >= 2.
+   Parse the LAST non-empty line directly.
+
+4. Expected CSV format: Symbol,Date,Time,Open,High,Low,Close,Volume
+   Extract the "Close" field (index 6) as the price.
+
+5. For XAG/USD use: https://stooq.com/q/l/?s=xagusd&f=sd2t2ohlcv&e=csv
+
+6. Add error handling: if stooq fails, fallback to 
+   metals-api or show "—" with a red dot, never show 
+   a futures price from Yahoo Finance for these metals.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+FIX 2 — CONFIDENCE % CAP (CRITICAL)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+The AI must NEVER show 100% or 92%+ confidence. 
+This is dangerous for real traders.
+
+Apply these hard caps in the scoring logic:
+- STRONG BUY  → max confidence = 82%
+- BUY         → max confidence = 75%
+- HOLD        → max confidence = 65%
+- SELL        → max confidence = 75%
+- STRONG SELL → max confidence = 82%
+
+Rule: if calculated score > cap, clamp it to the cap.
+Add a small footnote under confidence: 
+"* Capped at 82% — no signal is 100% certain"
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+FIX 3 — EMA TREND vs SIGNAL CONTRADICTION
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Currently the app shows "ACHAT 92%" while simultaneously 
+showing "EMA TREND: BAISSIER". This contradicts itself 
+and misleads traders.
+
+Implement this logic:
+
+A) If signal = BUY or STRONG BUY AND EMA trend = BAISSIER:
+   - Downgrade verdict to "COUNTER-TREND BUY"
+   - Show orange warning banner: 
+     "⚠️ Counter-trend signal — EMA alignment is bearish. 
+      Reduce position size. TP1 only recommended."
+   - Cap confidence at 60% in this case
+
+B) If signal = SELL or STRONG SELL AND EMA trend = HAUSSIER:
+   - Downgrade verdict to "COUNTER-TREND SELL"  
+   - Show same warning in orange
+   - Cap confidence at 60%
+
+C) Only show STRONG BUY (full confidence) when:
+   - At least 4 out of 5 timeframes = BUY
+   - EMA trend = HAUSSIER
+   - RSI between 40-65 (not overbought)
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+FIX 4 — RSI CALCULATION ACCURACY
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+RSI values shown are 4-8 points higher than real market 
+values on multiple assets. Fix the RSI calculation:
+
+1. Use Wilder's smoothing method (not simple average):
+   - First RS = average(gains[14]) / average(losses[14])
+   - Subsequent RS = (prevAvgGain * 13 + currentGain) / 14
+                   / (prevAvgLoss * 13 + currentLoss) / 14
+
+2. Use exactly 14 periods (standard).
+
+3. Require minimum 28 candles of data before calculating 
+   (14 for initial + 14 for smoothing warmup).
+
+4. If insufficient data, show "RSI: N/A" not a wrong number.
+
+5. Validate: RSI for a clearly downtrending asset 
+   should show < 40, not 44-58.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+FIX 5 — ADD RISK MANAGEMENT PANEL
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Add a "RISK MANAGEMENT" section below the KEY LEVELS panel 
+in the Deep Analysis modal and in the Signal IA sidebar.
+
+It must show:
+
+1. RECOMMENDED POSITION SIZE:
+   - If EMA trend confirms signal → "Full size (100%)"
+   - If counter-trend signal     → "Reduced (30-50%)"  
+   - If MACD still negative      → "Reduced (50%)"
+
+2. RISK PER TRADE:
+   - Display: "Risk 1% of capital = $[SL_distance / entry * 100]%"
+   - Example: Entry $73,892 / SL $73,136 → Risk = 1.02%
+   - Color: green if < 2%, orange if 2-3%, red if > 3%
+
+3. INVALIDATION CONDITION (text):
+   - Auto-generate: "Invalidated if price closes below $[SL] 
+     on [timeframe] candle"
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+FIX 6 — ACTIVE SIGNALS PANEL
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+The "SIGNAUX ACTIFS" counter in the header shows a number 
+but clicking it shows nothing. Fix this:
+
+1. Create a dropdown/panel that appears when clicking 
+   "SIGNAUX ACTIFS" showing a list of ALL current signals:
+   
+   Format per row:
+   [Symbol] | [Timeframe] | [Direction] | [Confidence] | [Time]
+   Example:
+   BTC/USD  |    4H       |  ▲ ACHAT   |     74%      | 22:04
+
+2. Only show signals with confidence > 60%.
+
+3. Add colored dot: green = BUY, red = SELL, gray = HOLD.
+
+4. Signals refresh every 60 seconds automatically.
+
+5. The counter in header must show the REAL count of 
+   active signals above 60% confidence, not a static number.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+IMPORTANT NOTES FOR ALL FIXES:
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+- Do NOT break any existing features while applying fixes.
+- Test each fix individually before moving to the next.
+- After all fixes, restart both frontend and backend servers.
+- Take a screenshot to confirm XAU/USD shows correct price 
+  and that no signal shows 100% confidence anywhere.
+- The goal is a reliable tool for real traders, 
+  not an overconfident signal generator.

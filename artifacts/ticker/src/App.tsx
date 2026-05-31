@@ -132,6 +132,7 @@ export default function App() {
   const [user,         setUser]         = useState<UserProfile | null>(() => getStoredUser());
   const [showAuth,     setShowAuth]     = useState(false);
   const [showLangMenu, setShowLangMenu] = useState(false);
+  const [signalCount,  setSignalCount]  = useState(0);
 
   const changeLang = (l: Lang) => {
     setLang(l);
@@ -173,6 +174,21 @@ export default function App() {
   // ── Clock ──────────────────────────────────────────────────────────────────
   useEffect(() => {
     const id = window.setInterval(() => setClock(new Date()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // ── Active signals count (polls every 60s) ─────────────────────────────────
+  useEffect(() => {
+    async function fetchCount() {
+      try {
+        const res = await fetch("/api/signals/scan");
+        if (!res.ok) return;
+        const data: { signal: string; confidence: number }[] = await res.json();
+        setSignalCount(data.filter(r => r.signal !== "HOLD" && r.confidence > 60).length);
+      } catch { /* silent */ }
+    }
+    fetchCount();
+    const id = window.setInterval(fetchCount, 60_000);
     return () => window.clearInterval(id);
   }, []);
 
@@ -643,8 +659,11 @@ export default function App() {
         <div className="t-header-center">
           {!isMobile && (
             <button className="t-nav-btn t-nav-signals" onClick={() => setShowSignals(true)}>
-              <span className="t-nav-dot" />
+              <span className={`t-nav-dot ${signalCount > 0 ? "t-nav-dot-live" : ""}`} />
               {t(lang, "activeSignals")}
+              {signalCount > 0 && (
+                <span className="t-sig-badge">{signalCount}</span>
+              )}
             </button>
           )}
         </div>

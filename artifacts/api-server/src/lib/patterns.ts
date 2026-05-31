@@ -180,16 +180,22 @@ export function detectPatterns(candles: Candle[]): PatternResult[] {
   return out;
 }
 
+// FIX: Hard confidence caps + counter-trend detection
+// STRONG BUY/SELL → 82%, BUY/SELL → 75%, HOLD → 65%, counter-trend → 60%
 export function scoreSignal(
   patterns: PatternResult[],
   indicators: ReturnType<typeof import("./indicators.js").computeAll>
-): { signal: "BUY" | "SELL" | "HOLD"; confidence: number } {
+): {
+  signal: "BUY" | "SELL" | "HOLD";
+  confidence: number;
+  counterTrend: boolean;
+  emaTrend: "bullish" | "bearish" | "neutral";
+} {
   let bullScore = 0, bearScore = 0;
-  let patternMax = 0;
 
   for (const p of patterns) {
-    if (p.type === "bullish") { bullScore += p.reliability; patternMax = Math.max(patternMax, p.reliability); }
-    if (p.type === "bearish") { bearScore += p.reliability; patternMax = Math.max(patternMax, p.reliability); }
+    if (p.type === "bullish") bullScore += p.reliability;
+    if (p.type === "bearish") bearScore += p.reliability;
   }
 
   const { rsi, ema9, ema21, ema50, ema200, macdHist } = indicators;
@@ -201,9 +207,16 @@ export function scoreSignal(
     else if (rsi > 60) bearScore += 8;
   }
 
+  // EMA trend
+  const emaTrend: "bullish" | "bearish" | "neutral" =
+    ema9 != null && ema21 != null && ema50 != null
+      ? (ema9 > ema21 && ema21 > ema50 ? "bullish"
+        : ema9 < ema21 && ema21 < ema50 ? "bearish" : "neutral")
+      : "neutral";
+
   if (ema9 !== null && ema21 !== null && ema50 !== null) {
-    if (ema9 > ema21 && ema21 > ema50) bullScore += 15;
-    if (ema9 < ema21 && ema21 < ema50) bearScore += 15;
+    if (emaTrend === "bullish") bullScore += 15;
+    if (emaTrend === "bearish") bearScore += 15;
     if (ema200 !== null) {
       if (ema50 > ema200) bullScore += 10;
       if (ema50 < ema200) bearScore += 10;
@@ -216,11 +229,32 @@ export function scoreSignal(
   }
 
   const total = bullScore + bearScore || 1;
+
+  let signal: "BUY" | "SELL" | "HOLD";
+  let rawConf: number;
+
   if (bullScore > bearScore && bullScore > 40) {
-    return { signal: "BUY", confidence: Math.min(95, Math.round((bullScore / total) * 100)) };
+    signal = "BUY";
+    rawConf = Math.round((bullScore / total) * 100);
+  } else if (bearScore > bullScore && bearScore > 40) {
+    signal = "SELL";
+    rawConf = Math.round((bearScore / total) * 100);
+  } else {
+    signal = "HOLD";
+    rawConf = Math.round(Math.max(bullScore, bearScore) / total * 60);
   }
-  if (bearScore > bullScore && bearScore > 40) {
-    return { signal: "SELL", confidence: Math.min(95, Math.round((bearScore / total) * 100)) };
-  }
-  return { signal: "HOLD", confidence: Math.round(Math.max(bullScore, bearScore) / total * 60) };
+
+  // Counter-trend: signal contradicts EMA alignment
+  const counterTrend =
+    (signal === "BUY" && emaTrend === "bearish") ||
+    (signal === "SELL" && emaTrend === "bullish");
+
+  // Hard caps — no signal should ever show ≥ 83%
+  const cap = counterTrend ? 60
+    : signal === "HOLD" ? 65
+    : 75; // BUY/SELL base cap (STRONG caps applied in deep-analysis)
+
+  const confidence = Math.min(rawConf, cap);
+
+  return { signal, confidence, counterTrend, emaTrend };
 }

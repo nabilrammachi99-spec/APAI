@@ -114,7 +114,13 @@ export default function AuthModal({ lang, onClose, onSignIn }: Props) {
 
   const handleGoogleClick = () => {
     if (!GOOGLE_CLIENT_ID) {
-      setGsiError("Set VITE_GOOGLE_CLIENT_ID env var with your Google OAuth Client ID.");
+      setGsiError(
+        lang === "ar"
+          ? "لتفعيل Google OAuth، أضف VITE_GOOGLE_CLIENT_ID إلى Replit Secrets."
+          : lang === "fr"
+          ? "Pour activer Google : ajoutez VITE_GOOGLE_CLIENT_ID dans Replit Secrets."
+          : "To enable Google Sign-In: add VITE_GOOGLE_CLIENT_ID to Replit Secrets."
+      );
       return;
     }
     window.google?.accounts.id.prompt();
@@ -140,9 +146,9 @@ export default function AuthModal({ lang, onClose, onSignIn }: Props) {
         {/* Logo */}
         <div className="auth-logo">
           <span className="auth-logo-icon">⬡</span>
-          <div className="auth-logo-text">TRADE<span style={{ color: "#38bdf8" }}>AI</span></div>
+          <div className="auth-logo-text">AP<span style={{ color: "#38bdf8" }}>AI</span></div>
         </div>
-        <div className="auth-logo-sub">Professional Trading Terminal</div>
+        <div className="auth-logo-sub">Application Analysis Pro AI</div>
 
         {/* Tab switcher */}
         <div className="auth-tabs">

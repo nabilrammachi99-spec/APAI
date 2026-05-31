@@ -49,7 +49,7 @@ function yahooParams(interval: string): { yInterval: string; range: string } {
     "1h":  { yInterval: "60m", range: "30d" },
     "2h":  { yInterval: "60m", range: "60d" }, // aggregate after
     "4h":  { yInterval: "60m", range: "60d" }, // aggregate after
-    "1d":  { yInterval: "1d",  range: "2y" },
+    "1d":  { yInterval: "1d",  range: "3y" },
     "1w":  { yInterval: "1wk", range: "5y" },
   };
   return map[interval] ?? { yInterval: "60m", range: "30d" };

@@ -303,8 +303,19 @@ html, body, #root {
 .t-nav-signals { border-color: #1e3a5f; color: #38bdf8; }
 .t-nav-signals:hover { background: #0d1f30; border-color: #38bdf8; }
 .t-nav-dot {
-  width: 6px; height: 6px; border-radius: 50%; background: #38bdf8;
+  width: 6px; height: 6px; border-radius: 50%; background: #334155;
+  transition: background 0.3s;
+}
+.t-nav-dot-live {
+  background: #00e676;
   animation: pulse 1.5s ease-in-out infinite;
+}
+.t-sig-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 17px; height: 17px; padding: 0 4px;
+  background: #00e676; color: #030d18;
+  border-radius: 9px; font-size: 9px; font-weight: 800;
+  letter-spacing: 0; line-height: 1; margin-left: 4px;
 }
 
 /* ── AI buttons on legend bar ────────────────────────────────────────────── */
@@ -990,6 +1001,67 @@ html, body, #root {
 }
 .da-ai-box::-webkit-scrollbar { width: 4px; }
 .da-ai-box::-webkit-scrollbar-thumb { background: #1a2d45; border-radius: 2px; }
+
+/* ── Counter-trend warning banner ────────────────────────────────────────── */
+.da-counter-trend-banner {
+  background: rgba(245,158,11,0.12);
+  border: 1px solid rgba(245,158,11,0.4);
+  border-left: 3px solid #f59e0b;
+  border-radius: 6px;
+  padding: 10px 14px;
+  color: #fbbf24;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  line-height: 1.5;
+  margin-bottom: 12px;
+}
+.da-tf-counter { opacity: 0.9; }
+.da-ct-tag {
+  display: inline-block; margin-left: 5px;
+  padding: 1px 4px; border-radius: 3px;
+  background: rgba(245,158,11,0.2); color: #f59e0b;
+  font-size: 8px; font-weight: 800; letter-spacing: 0.5px;
+  vertical-align: middle;
+}
+
+/* ── Risk Management Panel ───────────────────────────────────────────────── */
+.da-risk-panel {
+  background: #091320;
+  border: 1px solid #1a2535;
+  border-radius: 6px;
+  padding: 12px 14px;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.da-risk-row {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px;
+}
+.da-risk-row-full { flex-direction: column; align-items: flex-start; gap: 4px; }
+.da-risk-lbl {
+  font-size: 8.5px; color: #475569; letter-spacing: 0.8px; font-weight: 600; text-transform: uppercase;
+  flex-shrink: 0;
+}
+.da-risk-val {
+  font-size: 11px; font-weight: 700; letter-spacing: 0.5px;
+  display: flex; align-items: center; gap: 5px;
+}
+.da-risk-invalidation {
+  font-size: 10px; color: #94a3b8; font-style: italic; line-height: 1.4;
+}
+.da-risk-note {
+  font-size: 8px; color: #334155; letter-spacing: 0.3px; margin-top: 2px;
+}
+.da-risk-dot {
+  width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
+}
+/* Risk color classes */
+.risk-green  { color: #00e676; }
+.risk-orange { color: #f59e0b; }
+.risk-red    { color: #ef5350; }
+.risk-dot-green  { background: #00e676; }
+.risk-dot-orange { background: #f59e0b; }
+.risk-dot-red    { background: #ef5350; }
 
 /* ═══════════════════════════════════════════════════════════════
    LANDING PAGE

@@ -22,8 +22,9 @@ export function ema(values: number[], period: number): number[] {
   return result;
 }
 
+// FIX: Proper Wilder RSI — uses SMA seed + full Wilder warmup (28+ candles required)
 export function rsi(candles: Candle[], period = 14): number[] {
-  const closes = candles.map((c) => c.close);
+  const closes = candles.map(c => c.close);
   const gains: number[] = [];
   const losses: number[] = [];
   for (let i = 1; i < closes.length; i++) {
@@ -32,12 +33,22 @@ export function rsi(candles: Candle[], period = 14): number[] {
     losses.push(diff < 0 ? -diff : 0);
   }
   const result: number[] = new Array(candles.length).fill(NaN);
-  if (gains.length < period) return result;
+  // Require 2× period for proper Wilder smoothing warmup
+  if (gains.length < period * 2) return result;
+
+  // Seed with SMA of first `period` values
   let avgG = gains.slice(0, period).reduce((a, b) => a + b, 0) / period;
   let avgL = losses.slice(0, period).reduce((a, b) => a + b, 0) / period;
+
+  // Warmup: apply Wilder's for another `period` bars before emitting any value
+  for (let i = period; i < period * 2; i++) {
+    avgG = (avgG * (period - 1) + gains[i]) / period;
+    avgL = (avgL * (period - 1) + losses[i]) / period;
+  }
+
   const calc = (g: number, l: number) => (l === 0 ? 100 : 100 - 100 / (1 + g / l));
-  result[period] = calc(avgG, avgL);
-  for (let i = period; i < gains.length; i++) {
+  result[period * 2] = calc(avgG, avgL);
+  for (let i = period * 2; i < gains.length; i++) {
     avgG = (avgG * (period - 1) + gains[i]) / period;
     avgL = (avgL * (period - 1) + losses[i]) / period;
     result[i + 1] = calc(avgG, avgL);
@@ -51,7 +62,7 @@ export function macd(
   slow = 26,
   signal = 9
 ): { macdLine: number[]; signalLine: number[]; histogram: number[] } {
-  const closes = candles.map((c) => c.close);
+  const closes = candles.map(c => c.close);
   const fastEma = ema(closes, fast);
   const slowEma = ema(closes, slow);
   const macdLine = closes.map((_, i) =>
@@ -83,25 +94,25 @@ export function atr(candles: Candle[], period = 14): number[] {
 }
 
 export function computeAll(candles: Candle[]) {
-  const closes = candles.map((c) => c.close);
-  const ema9v = ema(closes, 9);
-  const ema21v = ema(closes, 21);
-  const ema50v = ema(closes, 50);
+  const closes = candles.map(c => c.close);
+  const ema9v   = ema(closes, 9);
+  const ema21v  = ema(closes, 21);
+  const ema50v  = ema(closes, 50);
   const ema200v = ema(closes, 200);
-  const rsiV = rsi(candles, 14);
+  const rsiV    = rsi(candles, 14);
   const { macdLine, signalLine, histogram } = macd(candles);
-  const atrV = atr(candles, 14);
+  const atrV    = atr(candles, 14);
   const i = candles.length - 1;
   const nn = (v: number) => (isNaN(v) ? null : parseFloat(v.toFixed(6)));
   return {
-    rsi: nn(rsiV[i]),
-    ema9: nn(ema9v[i]),
-    ema21: nn(ema21v[i]),
-    ema50: nn(ema50v[i]),
-    ema200: nn(ema200v[i]),
-    macdLine: nn(macdLine[i]),
+    rsi:        nn(rsiV[i]),
+    ema9:       nn(ema9v[i]),
+    ema21:      nn(ema21v[i]),
+    ema50:      nn(ema50v[i]),
+    ema200:     nn(ema200v[i]),
+    macdLine:   nn(macdLine[i]),
     macdSignal: nn(signalLine[i]),
-    macdHist: nn(histogram[i]),
-    atr: nn(atrV[i]),
+    macdHist:   nn(histogram[i]),
+    atr:        nn(atrV[i]),
   };
 }

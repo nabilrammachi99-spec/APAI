@@ -85,6 +85,12 @@ export default function LandingPage({ lang, onEnter }: Props) {
           if (!cred) return;
           const user: UserProfile = { name: cred.name, email: cred.email, picture: cred.picture, provider: "google" };
           saveUser(user);
+          // Record registration on backend (so admin can see who signed in)
+          fetch("/api/auth/register", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: user.name, email: user.email, picture: user.picture, provider: "google" }),
+          }).catch(() => { /* silent */ });
           onEnter(user);
         },
       });

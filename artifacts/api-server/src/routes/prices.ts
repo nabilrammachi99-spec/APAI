@@ -51,12 +51,18 @@ async function fetchStooqPrice(sym: string): Promise<{ price: number | null; cha
       { signal: AbortSignal.timeout(6000), headers: { "User-Agent": "Mozilla/5.0" } }
     );
     if (!res.ok) return { price: null, changePct: null };
-    const text = (await res.text()).trim();
-    // Response: Symbol,Date,Time,Open,High,Low,Close,Volume  (no header, Windows CRLF)
-    for (const raw of text.split("\n")) {
-      const v = raw.replace(/\r/g, "").split(",");
-      const close = parseFloat(v[6] ?? "");
-      const open  = parseFloat(v[3] ?? "");
+    // Strip all \r first, then split — handles both CRLF and LF
+    const lines = (await res.text())
+      .replace(/\r/g, "")
+      .split("\n")
+      .map(l => l.trim())
+      .filter(l => l && !l.startsWith("Symbol") && !l.startsWith("Data"));
+    // Parse from the LAST non-empty data line (most recent)
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const v = lines[i].split(",");
+      if (v.length < 7) continue;
+      const close = parseFloat(v[6]);  // Close at index 6
+      const open  = parseFloat(v[3]);  // Open  at index 3
       if (!isNaN(close) && close > 0) {
         const changePct = !isNaN(open) && open > 0 ? ((close - open) / open) * 100 : null;
         return { price: close, changePct };

@@ -1,3 +1,6 @@
-- [Trading terminal data sources](trading-data-sources.md) — Binance geo-blocked (451) on Replit; all 8 symbols (incl. BTC/ETH) use Yahoo Finance server-side.
+- [Trading terminal data sources](trading-data-sources.md) — Binance geo-blocked (451) on Replit; BTC/ETH use Kraken; XAU/XAG use stooq spot; everything else Yahoo Finance.
 - [TS2308 Orval collision fix](orval-ts2308.md) — Params types exported from both generated/api.ts and types/; fix: enumerate types/index.ts entries individually, skip *Params files.
 - [React state naming](react-state-naming.md) — Never name React state `interval`/`setInterval` — shadows global window.setInterval; use `activeTf`/`setActiveTf` pattern.
+- [RSI Wilder warmup](rsi-wilder.md) — Wilder RSI needs 2×period candles minimum; seed SMA over first 14, then warm up silently for 14 more, emit from bar 28 onward.
+- [Confidence caps + counter-trend](signal-confidence-caps.md) — Hard caps: BUY/SELL 75%, HOLD 65%, counter-trend 60%; STRONG BUY only when 4+/5 TFs buy + EMA bullish + RSI 40-65.
+- [User registrations](user-registrations.md) — POST /api/auth/register stores to registrations.json; GET /api/auth/registrations shows all; called from LandingPage on Google sign-in.
