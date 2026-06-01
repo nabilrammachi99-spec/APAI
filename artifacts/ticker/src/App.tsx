@@ -99,6 +99,12 @@ function nudge(display: number | null, real: number | null, sym: string): number
   return display + step;
 }
 
+// ─── Helper: get the last candle close price ──────────────────────────────────
+function lastCandleClose(candles: Candle[]): number | null {
+  if (candles.length === 0) return null;
+  return [...candles].sort((a, b) => a.time - b.time).at(-1)?.close ?? null;
+}
+
 // ─── Mobile detect ────────────────────────────────────────────────────────────
 type MobileTab = "chart" | "analysis" | "chat" | "signals";
 
@@ -330,6 +336,10 @@ export default function App() {
   const ind      = analysis?.indicators;
   const selRow   = instruments[selected];
 
+  // ── Derived: real price synced to last candle close ────────────────────────
+  // Used in chart header & CandleChart — always matches what's rendered on chart
+  const candlePrice = lastCandleClose(candles) ?? selRow?.price ?? null;
+
   // ── Ticker bar items ───────────────────────────────────────────────────────
   const tickerItems = SYMBOLS.map(s => ({
     symbol: s.symbol,
@@ -369,7 +379,8 @@ export default function App() {
         <div className="t-chart-symbol-info">
           <span className="t-chart-sym">{selInst.display}</span>
           <span className="t-chart-cat" style={{ color: CAT_COLOR[selInst.category] }}>{CAT_LABEL[selInst.category]}</span>
-          <span className="t-chart-price">{fmt(selRow?.displayPrice ?? selRow?.price ?? null, selected)}</span>
+          {/* ✅ FIX: use candlePrice (last candle close) — always in sync with chart */}
+          <span className="t-chart-price">{fmt(candlePrice, selected)}</span>
           {selRow?.changePct !== null && selRow?.changePct !== undefined && (
             <span className={`t-chart-change ${selRow.changePct >= 0 ? "pct-up" : "pct-down"}`}>
               {fmtPct(selRow.changePct)}
@@ -448,7 +459,8 @@ export default function App() {
 
       {/* Chart */}
       <div className="t-chart-container">
-        <CandleChart candles={candles} symbol={selected} interval={activeTf} chartType={chartType} price={selRow?.displayPrice ?? selRow?.price ?? null} />
+        {/* ✅ FIX: pass candlePrice (last candle close) — eliminates nudge/chart desync */}
+        <CandleChart candles={candles} symbol={selected} interval={activeTf} chartType={chartType} price={candlePrice} />
       </div>
 
       {/* Indicator bar */}
@@ -637,7 +649,7 @@ export default function App() {
 
       <SignalAlert
         onSelect={(sym, tf) => {
-          handleSelect(sym);
+          setSelected(sym);
           setActiveTf(tf as TF);
         }}
       />

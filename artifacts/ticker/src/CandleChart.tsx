@@ -191,17 +191,17 @@ export default function CandleChart({ candles, symbol, interval, chartType = "ca
     lineSeriesRef.current = main.addSeries(LineSeries, {
       color: "#38bdf8", lineWidth: 2,
       priceLineVisible: true, lastValueVisible: true,
-    } as LineSeriesOptions);
+    } as unknown as LineSeriesOptions);
 
     areaSeriesRef.current = main.addSeries(AreaSeries, {
       lineColor: "#38bdf8", topColor: "#38bdf820", bottomColor: "#38bdf800",
       lineWidth: 2, priceLineVisible: true, lastValueVisible: true,
     } as AreaSeriesOptions);
 
-    ema9Ref.current   = main.addSeries(LineSeries, { color: "#2196f3",   lineWidth: 1, priceLineVisible: false, lastValueVisible: false } as LineSeriesOptions);
-    ema21Ref.current  = main.addSeries(LineSeries, { color: "#ff9800",   lineWidth: 1, priceLineVisible: false, lastValueVisible: false } as LineSeriesOptions);
-    ema50Ref.current  = main.addSeries(LineSeries, { color: "#9c27b0",   lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false } as LineSeriesOptions);
-    ema200Ref.current = main.addSeries(LineSeries, { color: "#f44336",   lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false } as LineSeriesOptions);
+    ema9Ref.current   = main.addSeries(LineSeries, { color: "#2196f3",   lineWidth: 1, priceLineVisible: false, lastValueVisible: false } as unknown as LineSeriesOptions);
+    ema21Ref.current  = main.addSeries(LineSeries, { color: "#ff9800",   lineWidth: 1, priceLineVisible: false, lastValueVisible: false } as unknown as LineSeriesOptions);
+    ema50Ref.current  = main.addSeries(LineSeries, { color: "#9c27b0",   lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false } as unknown as LineSeriesOptions);
+    ema200Ref.current = main.addSeries(LineSeries, { color: "#f44336",   lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false } as unknown as LineSeriesOptions);
 
     // ── Volume chart ───────────────────────────────────────────────────────
     const volChart = createChart(volRef.current, {
@@ -237,13 +237,13 @@ export default function CandleChart({ candles, symbol, interval, chartType = "ca
       color: "#b39ddb", lineWidth: 1.5,
       priceLineVisible: false, lastValueVisible: true,
       priceFormat: { type: "price", precision: 2, minMove: 0.01 },
-    } as LineSeriesOptions);
+    } as unknown as LineSeriesOptions);
     rsiOBRef.current = indChart.addSeries(LineSeries, {
       color: "#ef535050", lineWidth: 1, priceLineVisible: false, lastValueVisible: false, lineStyle: 2,
-    } as LineSeriesOptions);
+    } as unknown as LineSeriesOptions);
     rsiOSRef.current = indChart.addSeries(LineSeries, {
       color: "#26a69a50", lineWidth: 1, priceLineVisible: false, lastValueVisible: false, lineStyle: 2,
-    } as LineSeriesOptions);
+    } as unknown as LineSeriesOptions);
 
     // MACD series
     macdHistRef.current = indChart.addSeries(HistogramSeries, {
@@ -252,11 +252,11 @@ export default function CandleChart({ candles, symbol, interval, chartType = "ca
     macdLineRef.current = indChart.addSeries(LineSeries, {
       color: "#2196f3", lineWidth: 1.5, priceLineVisible: false, lastValueVisible: true,
       priceFormat: { type: "price", precision: 5, minMove: 0.00001 },
-    } as LineSeriesOptions);
+    } as unknown as LineSeriesOptions);
     macdSigRef.current = indChart.addSeries(LineSeries, {
       color: "#ff9800", lineWidth: 1.5, priceLineVisible: false, lastValueVisible: true,
       priceFormat: { type: "price", precision: 5, minMove: 0.00001 },
-    } as LineSeriesOptions);
+    } as unknown as LineSeriesOptions);
 
     // ── Crosshair OHLC display ─────────────────────────────────────────────
     const dec = symDecimals(symbol);
@@ -396,10 +396,15 @@ export default function CandleChart({ candles, symbol, interval, chartType = "ca
     mainChartRef.current?.timeScale().fitContent();
   }, [candles, symbol, interval, chartType, indMode]);
 
+  // ── FIX: Prix synchronized avec dernière candle ──────────────────────────
   const dec = symDecimals(symbol);
-  const spread = price != null ? Math.max(price * 0.00015, Math.pow(10, -dec)) : 0;
-  const bid = price ?? null;
-  const ask = price != null ? price + spread : null;
+  const lastCandle = candles.length > 0
+    ? [...candles].sort((a, b) => a.time - b.time).at(-1)
+    : null;
+  const lastPrice = lastCandle?.close ?? price ?? null;
+  const spread = lastPrice != null ? Math.max(lastPrice * 0.00015, Math.pow(10, -dec)) : 0;
+  const bid = lastPrice;
+  const ask = lastPrice != null ? lastPrice + spread : null;
 
   return (
     <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column", background: TV.bg }}>
@@ -419,7 +424,7 @@ export default function CandleChart({ candles, symbol, interval, chartType = "ca
           }}
         />
 
-        {/* BID / ASK boxes */}
+        {/* BID / ASK boxes — prix synchronized avec dernière candle */}
         {bid !== null && (
           <div style={{ position: "absolute", top: 6, right: 56, display: "flex", gap: 4, pointerEvents: "none", zIndex: 10 }}>
             <div style={{
