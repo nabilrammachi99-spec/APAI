@@ -180,16 +180,45 @@ export function detectPatterns(candles: Candle[]): PatternResult[] {
   return out;
 }
 
-// FIX: Hard confidence caps + counter-trend detection
-// STRONG BUY/SELL → 82%, BUY/SELL → 75%, HOLD → 65%, counter-trend → 60%
+// ── NEW: Liquidity & Volatility helpers ───────────────────────────────────────
+
+/** Average volume over last N candles */
+function avgVolume(candles: Candle[], n = 20): number {
+  const slice = candles.slice(-n);
+  if (slice.length === 0) return 0;
+  return slice.reduce((s, c) => s + (c.volume ?? 0), 0) / slice.length;
+}
+
+/** Current candle volume vs average — liquidity spike ratio */
+function liquidityRatio(candles: Candle[]): number {
+  const avg = avgVolume(candles, 20);
+  if (avg === 0) return 1;
+  const last = candles[candles.length - 1];
+  return (last.volume ?? 0) / avg;
+}
+
+/** ATR-based volatility regime: "low" | "normal" | "high" | "extreme" */
+function volatilityRegime(atr: number | null, price: number): "low" | "normal" | "high" | "extreme" {
+  if (atr === null || price === 0) return "normal";
+  const atrPct = (atr / price) * 100;
+  if (atrPct < 0.3) return "low";
+  if (atrPct < 1.2) return "normal";
+  if (atrPct < 3.0) return "high";
+  return "extreme";
+}
+
+// ── scoreSignal — enhanced with liquidity + volatility awareness ───────────────
 export function scoreSignal(
   patterns: PatternResult[],
-  indicators: ReturnType<typeof import("./indicators.js").computeAll>
+  indicators: ReturnType<typeof import("./indicators.js").computeAll>,
+  candles?: Candle[]
 ): {
   signal: "BUY" | "SELL" | "HOLD";
   confidence: number;
   counterTrend: boolean;
   emaTrend: "bullish" | "bearish" | "neutral";
+  liquidityOk: boolean;
+  volatilityRegime: "low" | "normal" | "high" | "extreme";
 } {
   let bullScore = 0, bearScore = 0;
 
@@ -228,6 +257,45 @@ export function scoreSignal(
     if (macdHist < 0) bearScore += 10;
   }
 
+  // ── NEW: Liquidity check ─────────────────────────────────────────────────
+  const liqRatio = candles ? liquidityRatio(candles) : 1;
+  const liquidityOk = liqRatio >= 0.5; // volume >= 50% of avg = acceptable
+
+  // Liquidity spike (>2x avg) = confirmation bonus
+  if (liqRatio > 2.0) {
+    // High volume confirms the dominant direction
+    if (bullScore > bearScore) bullScore += 8;
+    else if (bearScore > bullScore) bearScore += 8;
+  }
+
+  // Very low liquidity = reduce confidence (thin market, unreliable signals)
+  if (liqRatio < 0.3) {
+    bullScore = Math.round(bullScore * 0.7);
+    bearScore = Math.round(bearScore * 0.7);
+  }
+
+  // ── NEW: Volatility regime ───────────────────────────────────────────────
+  const lastPrice = candles ? candles[candles.length - 1]?.close ?? 0 : 0;
+  const volRegime = volatilityRegime(indicators.atr ?? null, lastPrice);
+
+  // Extreme volatility: reduce confidence — signals unreliable in chaos
+  if (volRegime === "extreme") {
+    bullScore = Math.round(bullScore * 0.75);
+    bearScore = Math.round(bearScore * 0.75);
+  }
+
+  // High volatility with liquidity spike = momentum trade, slight boost
+  if (volRegime === "high" && liqRatio > 1.5) {
+    if (bullScore > bearScore) bullScore += 5;
+    else if (bearScore > bullScore) bearScore += 5;
+  }
+
+  // Low volatility = market sleeping, reduce signal strength
+  if (volRegime === "low") {
+    bullScore = Math.round(bullScore * 0.85);
+    bearScore = Math.round(bearScore * 0.85);
+  }
+
   const total = bullScore + bearScore || 1;
 
   let signal: "BUY" | "SELL" | "HOLD";
@@ -249,12 +317,30 @@ export function scoreSignal(
     (signal === "BUY" && emaTrend === "bearish") ||
     (signal === "SELL" && emaTrend === "bullish");
 
-  // Hard caps — no signal should ever show ≥ 83%
-  const cap = counterTrend ? 60
-    : signal === "HOLD" ? 65
-    : 75; // BUY/SELL base cap (STRONG caps applied in deep-analysis)
+  // ── NEW: Dynamic confidence cap based on market conditions ───────────────
+  let cap: number;
+  if (volRegime === "extreme") {
+    cap = 55; // Extreme volatility = never trust signal fully
+  } else if (!liquidityOk) {
+    cap = 58; // Thin market = unreliable
+  } else if (counterTrend) {
+    cap = 60; // Against trend = risky
+  } else if (signal === "HOLD") {
+    cap = 65;
+  } else if (volRegime === "high" && liqRatio > 1.5) {
+    cap = 80; // High vol + high liquidity = strong momentum, allow higher conf
+  } else {
+    cap = 75; // Normal conditions
+  }
 
   const confidence = Math.min(rawConf, cap);
 
-  return { signal, confidence, counterTrend, emaTrend };
+  return {
+    signal,
+    confidence,
+    counterTrend,
+    emaTrend,
+    liquidityOk,
+    volatilityRegime: volRegime,
+  };
 }

@@ -8,9 +8,9 @@ import aiRouter from "./ai.js";
 import allSignalsRouter from "./allsignals.js";
 import deepAnalysisRouter from "./deep-analysis.js";
 import authRouter from "./auth.js";
+import agentRouter from "./agent.js";
 
 const router: IRouter = Router();
-
 router.use(healthRouter);
 router.use(pricesRouter);
 router.use(candlesRouter);
@@ -20,5 +20,6 @@ router.use(aiRouter);
 router.use(allSignalsRouter);
 router.use(deepAnalysisRouter);
 router.use(authRouter);
+router.use("/agent", agentRouter);
 
 export default router;

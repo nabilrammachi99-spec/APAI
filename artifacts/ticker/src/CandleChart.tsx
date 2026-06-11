@@ -87,6 +87,47 @@ function computeMACD(closes: number[]): {
   return { macd, signal, hist };
 }
 
+// ── NEW: Bollinger Bands ──────────────────────────────────────────────────────
+function computeBB(closes: number[], period = 20, mult = 2): {
+  upper: (number | null)[]; middle: (number | null)[]; lower: (number | null)[];
+} {
+  const upper: (number | null)[] = new Array(closes.length).fill(null);
+  const middle: (number | null)[] = new Array(closes.length).fill(null);
+  const lower: (number | null)[] = new Array(closes.length).fill(null);
+  for (let i = period - 1; i < closes.length; i++) {
+    const slice = closes.slice(i - period + 1, i + 1);
+    const avg = slice.reduce((a, b) => a + b, 0) / period;
+    const std = Math.sqrt(slice.reduce((a, b) => a + Math.pow(b - avg, 2), 0) / period);
+    middle[i] = avg;
+    upper[i] = avg + mult * std;
+    lower[i] = avg - mult * std;
+  }
+  return { upper, middle, lower };
+}
+
+// ── NEW: Signal detection (RSI oversold/overbought crossings) ─────────────────
+function detectSignals(closes: number[], times: number[]): {
+  buySignals: { time: number; value: number }[];
+  sellSignals: { time: number; value: number }[];
+} {
+  const rsi = computeRSI(closes, 14);
+  const buySignals: { time: number; value: number }[] = [];
+  const sellSignals: { time: number; value: number }[] = [];
+  for (let i = 1; i < rsi.length; i++) {
+    if (rsi[i] !== null && rsi[i - 1] !== null) {
+      // RSI crosses above 30 → BUY signal
+      if (rsi[i - 1]! <= 30 && rsi[i]! > 30) {
+        buySignals.push({ time: times[i], value: closes[i] });
+      }
+      // RSI crosses below 70 → SELL signal
+      if (rsi[i - 1]! >= 70 && rsi[i]! < 70) {
+        sellSignals.push({ time: times[i], value: closes[i] });
+      }
+    }
+  }
+  return { buySignals, sellSignals };
+}
+
 function toHeikinAshi(candles: Candle[]): Candle[] {
   const ha: Candle[] = [];
   for (let i = 0; i < candles.length; i++) {
@@ -127,7 +168,7 @@ const CHART_BASE = {
 
 // ── Component ──────────────────────────────────────────────────────────────────
 export default function CandleChart({ candles, symbol, interval, chartType = "candlestick", price }: Props) {
-  const [indMode, setIndMode] = useState<"rsi" | "macd">("rsi");
+  const [indMode, setIndMode] = useState<"rsi" | "macd" | "bb">("rsi"); // ← NEW: added "bb"
 
   const mainRef = useRef<HTMLDivElement>(null);
   const volRef  = useRef<HTMLDivElement>(null);
@@ -156,11 +197,19 @@ export default function CandleChart({ candles, symbol, interval, chartType = "ca
   const macdSigRef  = useRef<ISeriesApi<"Line"> | null>(null);
   const macdHistRef = useRef<ISeriesApi<"Histogram"> | null>(null);
 
+  // ── NEW: Bollinger Bands series refs ─────────────────────────────────────
+  const bbUpperRef  = useRef<ISeriesApi<"Line"> | null>(null);
+  const bbMiddleRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const bbLowerRef  = useRef<ISeriesApi<"Line"> | null>(null);
+
+  // ── NEW: Signal arrow series refs ────────────────────────────────────────
+  const buySignalRef  = useRef<ISeriesApi<"Line"> | null>(null);
+  const sellSignalRef = useRef<ISeriesApi<"Line"> | null>(null);
+
   // ── Create charts once ───────────────────────────────────────────────────
   useEffect(() => {
     if (!mainRef.current || !volRef.current || !indRef.current) return;
 
-    // Helper to remove TradingView watermark link from a container
     const removeWatermark = (el: HTMLElement) => {
       const obs = new MutationObserver(() => {
         el.querySelectorAll("a").forEach(a => { a.style.display = "none"; });
@@ -203,6 +252,27 @@ export default function CandleChart({ candles, symbol, interval, chartType = "ca
     ema50Ref.current  = main.addSeries(LineSeries, { color: "#9c27b0",   lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false } as unknown as LineSeriesOptions);
     ema200Ref.current = main.addSeries(LineSeries, { color: "#f44336",   lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false } as unknown as LineSeriesOptions);
 
+    // ── NEW: Bollinger Bands on main chart ───────────────────────────────
+    bbUpperRef.current  = main.addSeries(LineSeries, {
+      color: "#5c6bc088", lineWidth: 1, priceLineVisible: false, lastValueVisible: false, lineStyle: 2,
+    } as unknown as LineSeriesOptions);
+    bbMiddleRef.current = main.addSeries(LineSeries, {
+      color: "#5c6bc0cc", lineWidth: 1, priceLineVisible: false, lastValueVisible: false, lineStyle: 0,
+    } as unknown as LineSeriesOptions);
+    bbLowerRef.current  = main.addSeries(LineSeries, {
+      color: "#5c6bc088", lineWidth: 1, priceLineVisible: false, lastValueVisible: false, lineStyle: 2,
+    } as unknown as LineSeriesOptions);
+
+    // ── NEW: Buy/Sell signal markers ─────────────────────────────────────
+    buySignalRef.current = main.addSeries(LineSeries, {
+      color: "#00e676", lineWidth: 0, priceLineVisible: false, lastValueVisible: false,
+      pointMarkersVisible: true,
+    } as unknown as LineSeriesOptions);
+    sellSignalRef.current = main.addSeries(LineSeries, {
+      color: "#ff1744", lineWidth: 0, priceLineVisible: false, lastValueVisible: false,
+      pointMarkersVisible: true,
+    } as unknown as LineSeriesOptions);
+
     // ── Volume chart ───────────────────────────────────────────────────────
     const volChart = createChart(volRef.current, {
       ...CHART_BASE,
@@ -221,7 +291,7 @@ export default function CandleChart({ candles, symbol, interval, chartType = "ca
       priceScaleId: "right",
     } as HistogramSeriesOptions);
 
-    // ── Indicator chart (RSI / MACD) ───────────────────────────────────────
+    // ── Indicator chart (RSI / MACD / BB) ────────────────────────────────
     const indChart = createChart(indRef.current, {
       ...CHART_BASE,
       rightPriceScale: {
@@ -269,7 +339,6 @@ export default function CandleChart({ candles, symbol, interval, chartType = "ca
       type OHLCData = { open?: number; high?: number; low?: number; close?: number; value?: number };
       const d = param.seriesData.get(candleSeriesRef.current) as OHLCData | undefined;
       if (!d || d.open === undefined) {
-        // Try line/area series
         const ld = param.seriesData.get(lineSeriesRef.current!) as OHLCData | undefined
           || param.seriesData.get(areaSeriesRef.current!) as OHLCData | undefined;
         if (ld?.value !== undefined) {
@@ -314,6 +383,9 @@ export default function CandleChart({ candles, symbol, interval, chartType = "ca
       volSeriesRef.current = null;
       rsiLineRef.current = rsiOBRef.current = rsiOSRef.current = null;
       macdLineRef.current = macdSigRef.current = macdHistRef.current = null;
+      // NEW cleanup
+      bbUpperRef.current = bbMiddleRef.current = bbLowerRef.current = null;
+      buySignalRef.current = sellSignalRef.current = null;
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -327,6 +399,7 @@ export default function CandleChart({ candles, symbol, interval, chartType = "ca
     const unique = sorted.filter(c => { if (seen.has(c.time)) return false; seen.add(c.time); return true; });
     const times  = unique.map(c => c.time as Time);
     const closes = unique.map(c => c.close);
+    const rawTimes = unique.map(c => c.time);
 
     const toLine = (vals: (number | null)[]) =>
       vals.map((v, i) => ({ time: times[i], value: v ?? undefined }))
@@ -358,6 +431,21 @@ export default function CandleChart({ candles, symbol, interval, chartType = "ca
     ema50Ref.current?.setData(toLine(ema(closes, 50)));
     ema200Ref.current?.setData(toLine(ema(closes, 200)));
 
+    // ── NEW: Bollinger Bands always computed, shown on main chart ─────────
+    const { upper, middle, lower } = computeBB(closes, 20, 2);
+    bbUpperRef.current?.setData(toLine(upper));
+    bbMiddleRef.current?.setData(toLine(middle));
+    bbLowerRef.current?.setData(toLine(lower));
+
+    // ── NEW: Buy/Sell signal markers ──────────────────────────────────────
+    const { buySignals, sellSignals } = detectSignals(closes, rawTimes);
+    buySignalRef.current?.setData(
+      buySignals.map(s => ({ time: s.time as Time, value: s.value * 0.998 }))
+    );
+    sellSignalRef.current?.setData(
+      sellSignals.map(s => ({ time: s.time as Time, value: s.value * 1.002 }))
+    );
+
     // ── Volume ─────────────────────────────────────────────────────────────
     volSeriesRef.current?.setData(
       unique.map(c => ({
@@ -369,21 +457,17 @@ export default function CandleChart({ candles, symbol, interval, chartType = "ca
 
     // ── Indicator ──────────────────────────────────────────────────────────
     if (indMode === "rsi") {
-      // Clear MACD
       macdHistRef.current?.setData([]);
       macdLineRef.current?.setData([]);
       macdSigRef.current?.setData([]);
-      // Set RSI
       const rsiVals = computeRSI(closes, 14);
       rsiLineRef.current?.setData(toLine(rsiVals));
       rsiOBRef.current?.setData(times.map(t => ({ time: t, value: 70 })));
       rsiOSRef.current?.setData(times.map(t => ({ time: t, value: 30 })));
-    } else {
-      // Clear RSI
+    } else if (indMode === "macd") {
       rsiLineRef.current?.setData([]);
       rsiOBRef.current?.setData([]);
       rsiOSRef.current?.setData([]);
-      // Set MACD
       const { macd, signal, hist } = computeMACD(closes);
       macdLineRef.current?.setData(toLine(macd));
       macdSigRef.current?.setData(toLine(signal));
@@ -391,12 +475,29 @@ export default function CandleChart({ candles, symbol, interval, chartType = "ca
         hist.map((v, i) => ({ time: times[i], value: v ?? 0, color: (v ?? 0) >= 0 ? "#26a69a88" : "#ef535088" }))
           .filter((_, i) => hist[i] !== null)
       );
+    } else {
+      // ── NEW: BB mode in indicator panel — show %B oscillator ─────────
+      rsiLineRef.current?.setData([]);
+      rsiOBRef.current?.setData([]);
+      rsiOSRef.current?.setData([]);
+      macdHistRef.current?.setData([]);
+      macdLineRef.current?.setData([]);
+      macdSigRef.current?.setData([]);
+      // %B = (price - lower) / (upper - lower) * 100
+      const pctB = closes.map((c, i) => {
+        if (upper[i] === null || lower[i] === null) return null;
+        const range = upper[i]! - lower[i]!;
+        return range === 0 ? 50 : ((c - lower[i]!) / range) * 100;
+      });
+      rsiLineRef.current?.setData(toLine(pctB));
+      rsiOBRef.current?.setData(times.map(t => ({ time: t, value: 100 })));
+      rsiOSRef.current?.setData(times.map(t => ({ time: t, value: 0 })));
     }
 
     mainChartRef.current?.timeScale().fitContent();
   }, [candles, symbol, interval, chartType, indMode]);
 
-  // ── FIX: Prix synchronized avec dernière candle ──────────────────────────
+  // ── Prix synchronized avec dernière candle ────────────────────────────────
   const dec = symDecimals(symbol);
   const lastCandle = candles.length > 0
     ? [...candles].sort((a, b) => a.time - b.time).at(-1)
@@ -424,7 +525,7 @@ export default function CandleChart({ candles, symbol, interval, chartType = "ca
           }}
         />
 
-        {/* BID / ASK boxes — prix synchronized avec dernière candle */}
+        {/* BID / ASK boxes */}
         {bid !== null && (
           <div style={{ position: "absolute", top: 6, right: 56, display: "flex", gap: 4, pointerEvents: "none", zIndex: 10 }}>
             <div style={{
@@ -444,13 +545,22 @@ export default function CandleChart({ candles, symbol, interval, chartType = "ca
           </div>
         )}
 
-        {/* APAI brand — bottom left, replaces TV watermark */}
+        {/* APAI brand */}
         <div style={{
           position: "absolute", bottom: 6, left: 8,
           fontFamily: "monospace", fontSize: 11, fontWeight: 700, letterSpacing: 3,
           color: "rgba(120,123,134,0.3)", pointerEvents: "none", zIndex: 10, userSelect: "none",
         }}>
           APAI
+        </div>
+
+        {/* NEW: Signal legend — bottom right */}
+        <div style={{
+          position: "absolute", bottom: 6, right: 56,
+          display: "flex", gap: 8, pointerEvents: "none", zIndex: 10,
+        }}>
+          <span style={{ fontSize: 9, fontFamily: "monospace", color: "#00e676", letterSpacing: 1 }}>▲ BUY</span>
+          <span style={{ fontSize: 9, fontFamily: "monospace", color: "#ff1744", letterSpacing: 1 }}>▼ SELL</span>
         </div>
       </div>
 
@@ -462,7 +572,7 @@ export default function CandleChart({ candles, symbol, interval, chartType = "ca
         <div ref={volRef} style={{ flex: 1, minHeight: 0 }} />
       </div>
 
-      {/* Indicator panel — RSI / MACD toggle */}
+      {/* Indicator panel — RSI / MACD / BB toggle */}
       <div style={{ flex: "1 1 0", borderTop: `1px solid ${TV.border}`, minHeight: 0, display: "flex", flexDirection: "column" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 4, padding: "2px 8px", flexShrink: 0 }}>
           <button
@@ -485,6 +595,17 @@ export default function CandleChart({ candles, symbol, interval, chartType = "ca
               padding: "2px 8px", borderRadius: 3, cursor: "pointer",
             }}
           >MACD 12·26·9</button>
+          {/* NEW: BB %B button */}
+          <button
+            onClick={() => setIndMode("bb")}
+            style={{
+              background: indMode === "bb" ? "#1e2a3a" : "transparent",
+              border: `1px solid ${indMode === "bb" ? "#5c6bc0" : "#2a2e39"}`,
+              color: indMode === "bb" ? "#7986cb" : "#475569",
+              fontFamily: "monospace", fontSize: 9, fontWeight: 700, letterSpacing: 1,
+              padding: "2px 8px", borderRadius: 3, cursor: "pointer",
+            }}
+          >BB %B</button>
         </div>
         <div ref={indRef} style={{ flex: 1, minHeight: 0 }} />
       </div>
