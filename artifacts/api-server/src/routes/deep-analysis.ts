@@ -5,9 +5,14 @@ import { detectPatterns, scoreSignal } from "../lib/patterns.js";
 
 const router = Router();
 
-const DEEP_TFS = ["15m", "1h", "4h", "1d", "1w"] as const;
-const TF_WEIGHT: Record<string, number> = {
-  "15m": 1, "1h": 2, "4h": 3, "1d": 4, "1w": 5,
+// Timeframes: 1H/4H/1D drive weighted verdict; 15M/30M shown for context
+const DEEP_TFS = ["15m", "30m", "1h", "4h", "1d"] as const;
+
+// Weights used for the weighted verdict (must sum to 1.0)
+const VERDICT_WEIGHTS: Record<string, number> = {
+  "1h": 0.2,
+  "4h": 0.4,
+  "1d": 0.4,
 };
 
 export interface TFAnalysis {
@@ -18,11 +23,32 @@ export interface TFAnalysis {
   emaTrend: "bullish" | "bearish" | "neutral";
   patterns: { name: string; type: string; reliability: number; description: string }[];
   indicators: {
-    rsi: number | null; macdLine: number | null; macdHist: number | null;
-    ema9: number | null; ema21: number | null; ema50: number | null; ema200: number | null; atr: number | null;
+    rsi: number | null;
+    macdLine: number | null;
+    macdHist: number | null;
+    ema9: number | null;
+    ema21: number | null;
+    ema50: number | null;
+    ema200: number | null;
+    atr: number | null;
+    bbUpper: number | null;
+    bbMiddle: number | null;
+    bbLower: number | null;
+    bbWidthPct: number | null;
+    bbPosition: "above" | "below" | "inside" | null;
+    volumeRatio: number | null;
   };
   entryPrice: number;
   tp1: number; tp2: number; tp3: number; sl: number;
+}
+
+// Convert signal + confidence to a numeric score for weighted verdict
+function tfScore(signal: string, confidence: number): number {
+  if (signal === "HOLD") return 0;
+  const isBuy = signal === "BUY";
+  // Strong = high confidence (>=65), Weak = medium (55–64)
+  const magnitude = confidence >= 65 ? 1.0 : confidence >= 55 ? 0.5 : 0;
+  return isBuy ? magnitude : -magnitude;
 }
 
 router.get("/deep-analysis/:symbol", async (req, res) => {
@@ -75,61 +101,92 @@ router.get("/deep-analysis/:symbol", async (req, res) => {
       return;
     }
 
-    let bullScore = 0, bearScore = 0;
+    // ── Weighted Verdict (1H × 0.2, 4H × 0.4, 1D × 0.4) ────────────────────
+    let weightedScore = 0;
+    let weightUsed = 0;
     for (const tf of results) {
-      const w = TF_WEIGHT[tf.interval] ?? 1;
-      if (tf.signal === "BUY")  bullScore += w * (tf.confidence / 100);
-      if (tf.signal === "SELL") bearScore += w * (tf.confidence / 100);
+      const w = VERDICT_WEIGHTS[tf.interval];
+      if (w == null) continue;
+      weightedScore += tfScore(tf.signal, tf.confidence) * w;
+      weightUsed += w;
+    }
+    // Normalise if not all 3 core TFs were available
+    if (weightUsed > 0 && weightUsed < 1) weightedScore = weightedScore / weightUsed;
+
+    let rawConfidence = Math.abs(weightedScore) * 82;
+
+    // ── Conflict Detection: 1H vs 1D ─────────────────────────────────────────
+    const tf1h = results.find(t => t.interval === "1h");
+    const tf4h = results.find(t => t.interval === "4h");
+    const tf1d = results.find(t => t.interval === "1d");
+
+    let conflictWarning: string | null = null;
+    if (tf1h && tf1d && tf1h.signal !== "HOLD" && tf1d.signal !== "HOLD" && tf1h.signal !== tf1d.signal) {
+      // Follow 1D direction and penalise confidence
+      const conflictDir = tf1d.signal;
+      weightedScore = Math.abs(weightedScore) * (conflictDir === "BUY" ? 1 : -1);
+      rawConfidence *= 0.75; // -25%
+      conflictWarning = `⚠️ Timeframe conflict detected — 1H signals ${tf1h.signal} but 1D signals ${tf1d.signal}. Following 1D direction. Trade with caution.`;
     }
 
-    const norm = bullScore + bearScore + 0.001;
-    const bullRatio = bullScore / norm;
-    const bullPct = Math.round(bullRatio * 100);
-    const bearPct = Math.round((1 - bullRatio) * 100);
-
-    // Primary timeframe for risk levels
-    const primary = results.find(t => t.interval === "4h")
-      ?? results.find(t => t.interval === "1h")
-      ?? results[0];
-
+    // ── Primary TF for levels ────────────────────────────────────────────────
+    const primary = tf4h ?? tf1h ?? results[0];
     const primaryRSI = primary.indicators.rsi;
-
-    // EMA trend of primary TF
     const primaryEmaTrend = primary.emaTrend;
+
+    // ── Volume Confirmation (primary TF) ─────────────────────────────────────
+    const volRatio = primary.indicators.volumeRatio;
+    let volumeConfirmation: string | null = null;
+    if (volRatio != null && weightedScore !== 0) {
+      if (volRatio > 1.5) {
+        rawConfidence = Math.min(rawConfidence + 5, 82);
+        volumeConfirmation = `✅ Volume confirmed — ${volRatio.toFixed(1)}× average (strong move)`;
+      } else if (volRatio < 0.7) {
+        rawConfidence = Math.max(rawConfidence - 10, 0);
+        volumeConfirmation = `⚠️ Low volume — ${volRatio.toFixed(1)}× average (weak conviction)`;
+      } else {
+        volumeConfirmation = `Volume neutral — ${volRatio.toFixed(1)}× average`;
+      }
+    }
+
+    const confidence = Math.round(Math.min(rawConfidence, 82));
+
+    // ── Direction + Verdict label ─────────────────────────────────────────────
+    const signalDir = weightedScore > 0.5 ? "BUY" : weightedScore < -0.5 ? "SELL" : "HOLD";
+    const isCounterTrend =
+      (signalDir === "BUY"  && primaryEmaTrend === "bearish") ||
+      (signalDir === "SELL" && primaryEmaTrend === "bullish");
 
     const buyTFs  = results.filter(t => t.signal === "BUY").length;
     const sellTFs = results.filter(t => t.signal === "SELL").length;
     const rsiOkBuy  = primaryRSI == null || (primaryRSI >= 40 && primaryRSI <= 65);
     const rsiOkSell = primaryRSI == null || (primaryRSI >= 35 && primaryRSI <= 60);
 
-    // FIX: STRONG BUY/SELL only when 4+/5 TFs agree + EMA confirms + RSI in safe zone
     let verdict: string;
-    const signalDir = bullRatio > 0.5 ? "BUY" : "SELL";
-    const isCounterTrend =
-      (signalDir === "BUY"  && primaryEmaTrend === "bearish") ||
-      (signalDir === "SELL" && primaryEmaTrend === "bullish");
-
-    if (bullRatio >= 0.75) {
-      if (buyTFs >= 4 && primaryEmaTrend === "bullish" && rsiOkBuy) verdict = "STRONG BUY";
+    if (signalDir === "HOLD") {
+      verdict = "NEUTRAL";
+    } else if (signalDir === "BUY") {
+      if (buyTFs >= 4 && primaryEmaTrend === "bullish" && rsiOkBuy && !isCounterTrend) verdict = "STRONG BUY";
       else if (isCounterTrend) verdict = "COUNTER-TREND BUY";
       else verdict = "BUY";
-    } else if (bullRatio >= 0.58) {
-      verdict = isCounterTrend ? "COUNTER-TREND BUY" : "BUY";
-    } else if (bullRatio <= 0.25) {
-      if (sellTFs >= 4 && primaryEmaTrend === "bearish" && rsiOkSell) verdict = "STRONG SELL";
+    } else {
+      if (sellTFs >= 4 && primaryEmaTrend === "bearish" && rsiOkSell && !isCounterTrend) verdict = "STRONG SELL";
       else if (isCounterTrend) verdict = "COUNTER-TREND SELL";
       else verdict = "SELL";
-    } else if (bullRatio <= 0.42) {
-      verdict = isCounterTrend ? "COUNTER-TREND SELL" : "SELL";
-    } else {
-      verdict = "NEUTRAL";
     }
+
+    // Bull / Bear probability (for the bar display — kept from display results)
+    const bullScore = results.reduce((s, t) => s + (t.signal === "BUY" ? t.confidence : 0), 0);
+    const bearScore = results.reduce((s, t) => s + (t.signal === "SELL" ? t.confidence : 0), 0);
+    const norm = bullScore + bearScore + 0.001;
+    const bullPct = Math.round((bullScore / norm) * 100);
+    const bearPct = Math.round((bearScore / norm) * 100);
 
     const rr = primary
       ? parseFloat((Math.abs(primary.tp2 - primary.entryPrice) / (Math.abs(primary.sl - primary.entryPrice) + 0.0001)).toFixed(2))
       : 0;
 
-    // ── Risk Management ─────────────────────────────────────────────────────
+    // ── Risk Management ───────────────────────────────────────────────────────
     const entry = primary.entryPrice;
     const sl    = primary.sl;
     const slDistance = Math.abs(entry - sl);
@@ -137,13 +194,12 @@ router.get("/deep-analysis/:symbol", async (req, res) => {
     const riskColor: "green" | "orange" | "red" =
       slPct < 2 ? "green" : slPct < 3 ? "orange" : "red";
 
-    // Position size
     let positionSize: string;
     if (isCounterTrend) {
       positionSize = "Reduced (30–50%)";
     } else if (
       primary.indicators.macdHist != null &&
-      ((signalDir === "BUY"  && primary.indicators.macdHist < 0) ||
+      ((signalDir === "BUY" && primary.indicators.macdHist < 0) ||
        (signalDir === "SELL" && primary.indicators.macdHist > 0))
     ) {
       positionSize = "Reduced (50%)";
@@ -151,7 +207,6 @@ router.get("/deep-analysis/:symbol", async (req, res) => {
       positionSize = "Full size (100%)";
     }
 
-    // Invalidation level (use more decimals for small-priced assets)
     const decPlaces = entry > 1000 ? 2 : entry > 10 ? 4 : 6;
     const slFormatted = sl.toFixed(decPlaces);
     const invalidation = `Price closes ${signalDir === "BUY" ? "below" : "above"} ${slFormatted} on ${primary.interval.toUpperCase()} candle`;
@@ -160,7 +215,7 @@ router.get("/deep-analysis/:symbol", async (req, res) => {
       symbol,
       timeframes: results,
       overall: {
-        verdict, bullPct, bearPct, rr,
+        verdict, bullPct, bearPct, rr, confidence,
         entry: primary.entryPrice,
         tp1: primary.tp1, tp2: primary.tp2, tp3: primary.tp3, sl: primary.sl,
         emaTrend: primaryEmaTrend,
@@ -169,6 +224,8 @@ router.get("/deep-analysis/:symbol", async (req, res) => {
         slPct,
         riskColor,
         invalidation,
+        conflictWarning,
+        volumeConfirmation,
       },
     });
   } catch (err) {

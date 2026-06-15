@@ -7,7 +7,15 @@ interface TFResult {
   counterTrend: boolean;
   emaTrend: "bullish" | "bearish" | "neutral";
   patterns: { name: string; type: string; reliability: number }[];
-  indicators: { rsi: number | null; macdHist: number | null; ema9: number | null; ema200: number | null };
+  indicators: {
+    rsi: number | null;
+    macdHist: number | null;
+    ema9: number | null;
+    ema200: number | null;
+    bbPosition: "above" | "below" | "inside" | null;
+    bbWidthPct: number | null;
+    volumeRatio: number | null;
+  };
   entryPrice: number;
   tp1: number; tp2: number; tp3: number; sl: number;
 }
@@ -18,6 +26,7 @@ interface DeepResult {
   overall: {
     verdict: string;
     bullPct: number; bearPct: number; rr: number;
+    confidence: number;
     entry: number; tp1: number; tp2: number; tp3: number; sl: number;
     emaTrend: "bullish" | "bearish" | "neutral";
     isCounterTrend: boolean;
@@ -25,6 +34,8 @@ interface DeepResult {
     slPct: number;
     riskColor: "green" | "orange" | "red";
     invalidation: string;
+    conflictWarning: string | null;
+    volumeConfirmation: string | null;
   };
 }
 
@@ -52,6 +63,22 @@ function sigColor(sig: string) {
 function sigIcon(sig: string) {
   return sig === "BUY" ? "▲" : sig === "SELL" ? "▼" : "◆";
 }
+function bbChipColor(pos: string | null) {
+  if (pos === "above") return "chip-red";
+  if (pos === "below") return "chip-green";
+  return "chip-gray";
+}
+function bbChipLabel(pos: string | null) {
+  if (pos === "above") return "BB↑OB";
+  if (pos === "below") return "BB↓OS";
+  return "BB mid";
+}
+function volChipColor(ratio: number | null) {
+  if (ratio == null) return "chip-gray";
+  if (ratio > 1.5) return "chip-green";
+  if (ratio < 0.7) return "chip-red";
+  return "chip-gray";
+}
 
 const RISK_LABELS = {
   en: {
@@ -60,7 +87,7 @@ const RISK_LABELS = {
     riskPer: "RISK PER TRADE",
     riskCaption: "1% of capital",
     invalidate: "INVALIDATION CONDITION",
-    capped: "* Capped — no signal is 100% certain",
+    capped: "* Confidence capped at 82% — no signal is 100% certain",
     counterBuy: "⚠ Counter-trend signal — EMA alignment is bearish. Reduce position size. TP1 only recommended.",
     counterSell: "⚠ Counter-trend signal — EMA alignment is bullish. Reduce position size. TP1 only recommended.",
   },
@@ -70,7 +97,7 @@ const RISK_LABELS = {
     riskPer: "RISQUE PAR TRADE",
     riskCaption: "1% du capital",
     invalidate: "CONDITION D'INVALIDATION",
-    capped: "* Plafonné — aucun signal n'est certain à 100%",
+    capped: "* Confiance plafonnée à 82% — aucun signal n'est certain à 100%",
     counterBuy: "⚠ Signal contre-tendance — Alignement EMA baissier. Réduire la position. TP1 seulement recommandé.",
     counterSell: "⚠ Signal contre-tendance — Alignement EMA haussier. Réduire la position. TP1 seulement recommandé.",
   },
@@ -80,7 +107,7 @@ const RISK_LABELS = {
     riskPer: "المخاطرة لكل صفقة",
     riskCaption: "1% من رأس المال",
     invalidate: "شرط الإلغاء",
-    capped: "* محدود — لا توجد إشارة مؤكدة 100%",
+    capped: "* الثقة محدودة بـ 82% — لا توجد إشارة مؤكدة 100%",
     counterBuy: "⚠ إشارة عكس الاتجاه — المتوسطات هابطة. قلل حجم المركز. يُوصى بـ TP1 فقط.",
     counterSell: "⚠ إشارة عكس الاتجاه — المتوسطات صاعدة. قلل حجم المركز. يُوصى بـ TP1 فقط.",
   },
@@ -186,7 +213,7 @@ export default function DeepAnalysis({ symbol, display, decimals, lang = "en", o
           <div className="da-loading">
             <div className="da-spinner" />
             <div className="da-loading-text">Scanning all timeframes…</div>
-            <div className="da-loading-sub">15M · 1H · 4H · 1D · 1W</div>
+            <div className="da-loading-sub">15M · 30M · 1H · 4H · 1D</div>
           </div>
         )}
 
@@ -202,10 +229,31 @@ export default function DeepAnalysis({ symbol, display, decimals, lang = "en", o
         {result && !loading && (
           <div className="da-content">
 
-            {/* Counter-trend warning banner */}
-            {result.overall.isCounterTrend && (
+            {/* Timeframe conflict warning */}
+            {result.overall.conflictWarning && (
+              <div className="da-counter-trend-banner" style={{ background: "rgba(239,83,80,0.12)", borderColor: "#ef535044" }}>
+                {result.overall.conflictWarning}
+              </div>
+            )}
+
+            {/* Counter-trend warning */}
+            {result.overall.isCounterTrend && !result.overall.conflictWarning && (
               <div className="da-counter-trend-banner">
                 {result.overall.verdict.includes("BUY") ? L.counterBuy : L.counterSell}
+              </div>
+            )}
+
+            {/* Volume confirmation badge */}
+            {result.overall.volumeConfirmation && (
+              <div style={{
+                fontSize: 10, padding: "4px 10px", marginBottom: 8,
+                borderRadius: 4, background: "rgba(30,41,59,0.7)",
+                color: result.overall.volumeConfirmation.startsWith("✅") ? "#26a69a"
+                  : result.overall.volumeConfirmation.startsWith("⚠️") ? "#f59e0b"
+                  : "#64748b",
+                border: "1px solid #1e293b",
+              }}>
+                {result.overall.volumeConfirmation}
               </div>
             )}
 
@@ -240,6 +288,16 @@ export default function DeepAnalysis({ symbol, display, decimals, lang = "en", o
                     <span className={`da-ind-chip ${tf.indicators.macdHist != null ? (tf.indicators.macdHist > 0 ? "chip-green" : "chip-red") : "chip-gray"}`}>
                       MACD {tf.indicators.macdHist != null ? (tf.indicators.macdHist > 0 ? "▲" : "▼") : "—"}
                     </span>
+                    {tf.indicators.bbPosition != null && (
+                      <span className={`da-ind-chip ${bbChipColor(tf.indicators.bbPosition)}`}>
+                        {bbChipLabel(tf.indicators.bbPosition)}
+                      </span>
+                    )}
+                    {tf.indicators.volumeRatio != null && (
+                      <span className={`da-ind-chip ${volChipColor(tf.indicators.volumeRatio)}`}>
+                        V {tf.indicators.volumeRatio.toFixed(1)}×
+                      </span>
+                    )}
                   </div>
 
                   <div className="da-tf-patterns">
@@ -278,7 +336,17 @@ export default function DeepAnalysis({ symbol, display, decimals, lang = "en", o
                   : ["STRONG SELL","SELL","COUNTER-TREND SELL"].includes(result.overall.verdict) ? "▼" : "◆"}
                 &nbsp;{result.overall.verdict}
               </div>
-              <div className="da-rr-badge">R/R 1:{result.overall.rr}</div>
+              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <div className="da-rr-badge">R/R 1:{result.overall.rr}</div>
+                {result.overall.confidence != null && (
+                  <div className="da-rr-badge" style={{
+                    background: "rgba(30,41,59,0.8)",
+                    color: result.overall.confidence >= 65 ? "#26a69a" : result.overall.confidence >= 55 ? "#f59e0b" : "#64748b",
+                  }}>
+                    {result.overall.confidence}% conf
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Key levels */}
@@ -312,14 +380,12 @@ export default function DeepAnalysis({ symbol, display, decimals, lang = "en", o
             {/* ── Risk Management Panel ── */}
             <div className="da-section-label" style={{ marginTop: 16 }}>{L.title}</div>
             <div className="da-risk-panel">
-              {/* Position size */}
               <div className="da-risk-row">
                 <div className="da-risk-lbl">{L.posSize}</div>
                 <div className={`da-risk-val ${result.overall.positionSize.includes("100") ? "risk-green" : "risk-orange"}`}>
                   {result.overall.positionSize}
                 </div>
               </div>
-              {/* Risk per trade */}
               <div className="da-risk-row">
                 <div className="da-risk-lbl">{L.riskPer} ({L.riskCaption})</div>
                 <div className={`da-risk-val risk-${result.overall.riskColor}`}>
@@ -327,7 +393,6 @@ export default function DeepAnalysis({ symbol, display, decimals, lang = "en", o
                   <span className={`da-risk-dot risk-dot-${result.overall.riskColor}`} />
                 </div>
               </div>
-              {/* Invalidation */}
               <div className="da-risk-row da-risk-row-full">
                 <div className="da-risk-lbl">{L.invalidate}</div>
                 <div className="da-risk-invalidation">{result.overall.invalidation}</div>

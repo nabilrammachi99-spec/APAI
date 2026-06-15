@@ -32,6 +32,11 @@ router.get("/analysis/:symbol", async (req, res) => {
     const entryPrice = candles[candles.length - 1].close;
     const atrVal = indicators.atr ?? entryPrice * 0.005;
 
+    // Volatility regime (ATR-based, used for context)
+    const atrPct = atrVal / entryPrice;
+    const volatilityRegime: "high" | "normal" | "low" =
+      atrPct > 0.015 ? "high" : atrPct < 0.005 ? "low" : "normal";
+
     let takeProfit: number[];
     let stopLoss: number;
 
@@ -68,6 +73,7 @@ router.get("/analysis/:symbol", async (req, res) => {
       takeProfit,
       stopLoss,
       entryPrice: parseFloat(entryPrice.toFixed(6)),
+      volatilityRegime,
     });
   } catch (err) {
     req.log.error({ err }, "analysis route error");

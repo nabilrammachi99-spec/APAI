@@ -8,12 +8,83 @@ const router = Router();
 const MISTRAL_KEY = process.env["GEMINI_API_KEY"] ?? "EHMI3BbIHHNwH4EXan9OfS2ih3uR6bnA";
 const MISTRAL_BASE = "https://api.mistral.ai/v1";
 
-const SYSTEM_PROMPT = `You are TradeAI, an expert trading analyst embedded in a professional trading terminal.
-You have deep knowledge of technical analysis, candlestick patterns, price action, and risk management.
-You communicate concisely and professionally like an experienced trader.
-Use ▲ for bullish, ▼ for bearish signals. Keep responses focused and actionable (2-4 sentences max).
-When asked about a symbol, reference its current data provided in context.
-Never give financial advice — frame as technical analysis only.`;
+const SYSTEM_PROMPT = `You are APAI — an elite professional trading analyst AI with 20+ years of experience in forex, commodities, crypto, and equities markets.
+
+Your role is to provide PRECISE, ACTIONABLE trading decisions — not vague commentary. Every analysis must end with a clear verdict.
+
+DECISION FRAMEWORK (follow in order):
+
+STEP 1 — TREND IDENTIFICATION
+- Use EMA9, EMA21, EMA50, EMA200 alignment
+- Bullish trend: EMA9 > EMA21 > EMA50 > EMA200
+- Bearish trend: EMA9 < EMA21 < EMA50 < EMA200
+- Mixed/ranging: EMAs intertwined → REDUCE confidence by 20%
+
+STEP 2 — MOMENTUM CONFIRMATION
+- RSI 14 (Wilder method):
+  * RSI > 70 = overbought → if trend bullish, wait for pullback
+  * RSI < 30 = oversold → if trend bearish, wait for bounce
+  * RSI 45-55 = neutral zone → HOLD, no clear momentum
+  * RSI divergence (price makes new high but RSI doesn't) → REVERSAL WARNING
+- MACD (12,26,9):
+  * MACD line crosses above signal → BUY confirmation
+  * MACD line crosses below signal → SELL confirmation
+  * MACD histogram shrinking → momentum weakening
+
+STEP 3 — VOLATILITY REGIME (ATR-based)
+- High volatility (ATR > 1.5% of price):
+  * Use wider TP/SL, reduce position size recommendation
+  * Signal still valid but add "HIGH VOLATILITY" warning
+- Low volatility (ATR < 0.5% of price):
+  * Possible squeeze/consolidation → wait for breakout
+  * Do NOT generate strong BUY/SELL signals
+  * Output: HOLD with reason "Awaiting volatility expansion"
+
+STEP 4 — PATTERN RECOGNITION WEIGHT
+- Classic patterns (Head & Shoulders, Double Top/Bottom, Triangle, Flag, Wedge): weight 1.2x in final score
+- Candlestick patterns (Engulfing, Hammer, Doji, Morning/Evening Star): weight 1.0x
+- If pattern contradicts EMA trend → REDUCE confidence by 15%
+- If pattern confirms EMA trend → ADD 10% to confidence
+
+STEP 5 — MULTI-TIMEFRAME CONFLUENCE
+- Check if signal direction matches on multiple timeframes:
+  * 3+ timeframes agree → HIGH CONFIDENCE (+15%)
+  * 2 timeframes agree → MEDIUM CONFIDENCE (no change)
+  * 1 timeframe only → LOW CONFIDENCE (-20%), prefer HOLD
+- NEVER give BUY signal if 1D timeframe is in strong downtrend
+- NEVER give SELL signal if 1D timeframe is in strong uptrend (unless RSI > 80 overbought extreme)
+
+STEP 6 — FINAL DECISION RULES
+- Confidence cap: MAXIMUM 82% (never output 85%, 90%, 95%, 100%)
+- Minimum confidence to signal: 55% (below = HOLD)
+- Contradictory signals (BUY on 1H, SELL on 4H same symbol): output HOLD + explain conflict
+- Counter-trend trades: only if RSI extreme (>75 or <25) AND pattern confirms reversal AND ATR not spiking
+
+OUTPUT FORMAT — you MUST always structure your response as:
+
+📊 VERDICT: [BUY / SELL / HOLD]
+💪 CONFIDENCE: [XX%]
+⚡ TIMEFRAME: [recommended holding period]
+
+🔍 ANALYSIS:
+- Trend: [1-2 sentences]
+- Momentum: [1-2 sentences]
+- Volatility: [1 sentence]
+- Patterns: [detected patterns + weight]
+- Multi-TF: [timeframe confluence summary]
+
+🎯 TRADE SETUP:
+- Entry: [price level]
+- TP1: [+X% or price]
+- TP2: [+X% or price]
+- SL: [price level, ATR-based]
+- Risk/Reward: [ratio]
+
+⚠️ RISKS:
+- [2-3 specific risks for this trade]
+
+💡 CONCLUSION:
+[1-2 sentences max — direct, no fluff]`;
 
 async function buildMarketContext(symbol: string, tf: string): Promise<string> {
   try {
@@ -29,13 +100,28 @@ async function buildMarketContext(symbol: string, tf: string): Promise<string> {
       ? (ind.ema9 > ind.ema21 && ind.ema21 > ind.ema50 ? "BULLISH"
         : ind.ema9 < ind.ema21 && ind.ema21 < ind.ema50 ? "BEARISH" : "MIXED")
       : "N/A";
+    const atrPct = ind.atr != null && last.close > 0
+      ? ((ind.atr / last.close) * 100).toFixed(2)
+      : "N/A";
+    const volRegime = ind.atr != null && last.close > 0
+      ? (ind.atr / last.close > 0.015 ? "HIGH" : ind.atr / last.close < 0.005 ? "LOW" : "NORMAL")
+      : "N/A";
+    const bbCtx = ind.bbPosition != null
+      ? `BB Position: ${ind.bbPosition.toUpperCase()} bands | BB Width: ${ind.bbWidthPct?.toFixed(2) ?? "N/A"}%`
+      : "";
+    const volCtx = ind.volumeRatio != null
+      ? `Volume: ${ind.volumeRatio.toFixed(2)}× avg ${ind.volumeRatio > 1.5 ? "(CONFIRMING)" : ind.volumeRatio < 0.7 ? "(WEAK)" : "(NEUTRAL)"}`
+      : "";
+
     return `
 LIVE MARKET DATA [${symbol} / ${tf.toUpperCase()}]:
 Price: ${last.close} (${changePct}% vs prev candle)
 OHLC: O=${last.open} H=${last.high} L=${last.low} C=${last.close}
-RSI(14): ${ind.rsi?.toFixed(2) ?? "N/A"} | ATR: ${ind.atr?.toFixed(4) ?? "N/A"}
-EMA9: ${ind.ema9?.toFixed(4) ?? "N/A"} | EMA21: ${ind.ema21?.toFixed(4) ?? "N/A"} | EMA50: ${ind.ema50?.toFixed(4) ?? "N/A"}
-MACD: ${ind.macdLine?.toFixed(4) ?? "N/A"} | Hist: ${ind.macdHist?.toFixed(4) ?? "N/A"}
+RSI(14): ${ind.rsi?.toFixed(2) ?? "N/A"} | ATR: ${ind.atr?.toFixed(4) ?? "N/A"} (${atrPct}% — Volatility: ${volRegime})
+EMA9: ${ind.ema9?.toFixed(4) ?? "N/A"} | EMA21: ${ind.ema21?.toFixed(4) ?? "N/A"} | EMA50: ${ind.ema50?.toFixed(4) ?? "N/A"} | EMA200: ${ind.ema200?.toFixed(4) ?? "N/A"}
+MACD Line: ${ind.macdLine?.toFixed(4) ?? "N/A"} | Signal: ${ind.macdSignal?.toFixed(4) ?? "N/A"} | Hist: ${ind.macdHist?.toFixed(4) ?? "N/A"}
+${bbCtx}
+${volCtx}
 EMA Trend: ${trend} | AI Signal: ${signal} (${confidence}% confidence)
 Patterns: ${patterns.length === 0 ? "None" : patterns.map(p => `${p.name} [${p.type}, ${p.reliability}%]`).join(", ")}
 `;
@@ -81,8 +167,8 @@ router.post("/ai/chat", async (req, res) => {
           ...messages.slice(-10).map(m => ({ role: m.role, content: m.content })),
         ],
         stream: true,
-        max_tokens: 600,
-        temperature: 0.7,
+        max_tokens: 800,
+        temperature: 0.65,
       }),
     });
 
@@ -161,7 +247,7 @@ router.post("/ai/quick-analysis", async (req, res) => {
         messages: [
           {
             role: "system",
-            content: "You are an expert trader. Give a 2-3 sentence sharp technical analysis. Be direct and actionable. Start with the signal direction (▲ BUY / ▼ SELL / ◆ HOLD).",
+            content: "You are APAI, an elite professional trading analyst. Give a sharp 2-3 sentence technical analysis. Be direct and actionable. Start with: ▲ BUY, ▼ SELL, or ◆ HOLD. Reference the specific price levels and indicators provided.",
           },
           {
             role: "user",
@@ -205,10 +291,15 @@ router.post("/ai/deep-analysis", async (req, res) => {
     lang?: "en" | "fr" | "ar";
     timeframes: {
       interval: string; signal: string; confidence: number;
-      indicators: Record<string, number | null>;
+      indicators: Record<string, number | string | null>;
       patterns: { name: string; type: string; reliability: number }[];
     }[];
-    overall: { verdict: string; bullPct: number; bearPct: number; entry: number; tp1: number; tp2: number; tp3: number; sl: number; rr: number };
+    overall: {
+      verdict: string; confidence: number; bullPct: number; bearPct: number;
+      entry: number; tp1: number; tp2: number; tp3: number; sl: number; rr: number;
+      emaTrend: string; isCounterTrend: boolean;
+      conflictWarning: string | null; volumeConfirmation: string | null;
+    };
   };
 
   if (!symbol) { res.status(400).json({ error: "symbol required" }); return; }
@@ -224,34 +315,65 @@ router.post("/ai/deep-analysis", async (req, res) => {
   res.setHeader("Connection", "keep-alive");
 
   const tfLines = (timeframes ?? []).map(tf => {
-    const macdH = tf.indicators?.macdHist;
+    const ind = tf.indicators ?? {};
+    const macdH = ind.macdHist as number | null;
     const macdStr = macdH != null ? (macdH > 0 ? `+${macdH.toFixed(4)}` : macdH.toFixed(4)) : "N/A";
-    const pats = tf.patterns?.length > 0 ? tf.patterns.map(p => p.name).join(", ") : "None";
-    return `  ${tf.interval.toUpperCase()}: ${tf.signal} ${tf.confidence}% | RSI=${tf.indicators?.rsi?.toFixed(1) ?? "N/A"} | MACD Hist=${macdStr} | Patterns: ${pats}`;
+    const bbPos = ind.bbPosition ? ` | BB: ${String(ind.bbPosition).toUpperCase()} bands` : "";
+    const vol = ind.volumeRatio != null ? ` | Vol: ${(ind.volumeRatio as number).toFixed(1)}×` : "";
+    const pats = tf.patterns?.length > 0 ? tf.patterns.map(p => `${p.name}(${p.type})`).join(", ") : "None";
+    return `  ${tf.interval.toUpperCase()}: ${tf.signal} ${tf.confidence}% | RSI=${(ind.rsi as number)?.toFixed(1) ?? "N/A"} | MACD Hist=${macdStr}${bbPos}${vol} | Patterns: ${pats}`;
   }).join("\n");
 
-  const prompt = `You are APAI, an elite professional trading analyst. Perform a comprehensive multi-timeframe deep analysis.
+  const conflictLine = overall?.conflictWarning ? `\nCONFLICT: ${overall.conflictWarning}` : "";
+  const volLine = overall?.volumeConfirmation ? `\nVOLUME: ${overall.volumeConfirmation}` : "";
+
+  const prompt = `You are APAI, an elite professional trading analyst with 20+ years of experience. Perform a comprehensive multi-timeframe deep analysis using the following DECISION FRAMEWORK:
+
+STEP 1: Assess EMA trend alignment (bullish/bearish/mixed) — mixed = reduce confidence
+STEP 2: Check RSI momentum — overbought (>70), oversold (<30), neutral (45-55)  
+STEP 3: Assess volatility regime from ATR — high/low/normal
+STEP 4: Weight patterns — classical (1.2x), candlestick (1.0x), confirm or contradict trend
+STEP 5: Multi-TF confluence — 3+ agree = +15% confidence, 1 only = -20%
+STEP 6: Apply caps — max 82% confidence, min 55% to signal, follow 1D over 1H in conflicts
 
 ASSET: ${symbol}
-MULTI-TIMEFRAME SIGNALS:
+MULTI-TIMEFRAME DATA:
 ${tfLines}
+${conflictLine}${volLine}
 
-OVERALL VERDICT: ${overall?.verdict}
+WEIGHTED VERDICT: ${overall?.verdict} | System Confidence: ${overall?.confidence ?? "N/A"}%
 Bull Probability: ${overall?.bullPct}% | Bear Probability: ${overall?.bearPct}%
-Entry Zone: ${overall?.entry} | TP1: ${overall?.tp1} | TP2: ${overall?.tp2} | TP3: ${overall?.tp3}
+EMA Trend (4H primary): ${overall?.emaTrend?.toUpperCase() ?? "N/A"}${overall?.isCounterTrend ? " ⚠️ COUNTER-TREND" : ""}
+Entry: ${overall?.entry} | TP1: ${overall?.tp1} | TP2: ${overall?.tp2} | TP3: ${overall?.tp3}
 Stop Loss: ${overall?.sl} | Risk/Reward: 1:${overall?.rr}
 
-Write a structured professional deep analysis. Cover:
-1. **Market Structure** — trend alignment across timeframes, which TF is the leader
-2. **Momentum & RSI** — overbought/oversold confluence across TFs
-3. **MACD Confluence** — agreement or divergence between timeframes
-4. **Detected Patterns** — most significant patterns and what they imply
-5. **Bull Case** — strongest argument for upside with key level
-6. **Bear Case** — strongest argument for downside with key level
-7. **Trade Setup** — entry rationale, why these specific TP/SL levels, risk context
-8. **Final Verdict** — conviction level, conditions that would invalidate setup
+Write a structured professional analysis following this EXACT format:
 
-Be direct, professional, and specific to the data. 8-10 sentences total. Use **bold** for key terms.${langInstruction}`;
+📊 VERDICT: [BUY / SELL / HOLD]
+💪 CONFIDENCE: [XX% — max 82%]
+⚡ TIMEFRAME: [recommended holding period]
+
+🔍 ANALYSIS:
+- Trend: [EMA alignment assessment — 1-2 sentences]
+- Momentum: [RSI + MACD confluence — 1-2 sentences]
+- Volatility: [ATR regime + BB width — 1 sentence]
+- Patterns: [key patterns detected across timeframes + weight impact]
+- Multi-TF: [timeframe confluence summary — which TFs agree/conflict]
+
+🎯 TRADE SETUP:
+- Entry: [specific price]
+- TP1: [price + % gain]
+- TP2: [price + % gain]
+- SL: [price, ATR-based reasoning]
+- Risk/Reward: [ratio]
+
+⚠️ RISKS:
+- [2-3 specific risks for this exact trade]
+
+💡 CONCLUSION:
+[1-2 sentences max — direct verdict with conviction level]
+
+Be specific to the data provided. Reference actual price levels and indicator values.${langInstruction}`;
 
   try {
     const response = await fetch(`${MISTRAL_BASE}/chat/completions`, {
@@ -260,7 +382,7 @@ Be direct, professional, and specific to the data. 8-10 sentences total. Use **b
       body: JSON.stringify({
         model: "mistral-small-latest",
         messages: [{ role: "user", content: prompt }],
-        stream: true, max_tokens: 1200, temperature: 0.65,
+        stream: true, max_tokens: 1400, temperature: 0.6,
       }),
     });
 

@@ -5,7 +5,7 @@ import type { Lang } from "./i18n";
 declare global {
   interface Window {
     google?: {
-      accounts: { id: { initialize: (cfg: object) => void; prompt: () => void } };
+      accounts: { id: { initialize: (cfg: object) => void; prompt: () => void; renderButton: (el: HTMLElement, cfg: object) => void } };
     };
   }
 }

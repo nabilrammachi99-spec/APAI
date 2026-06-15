@@ -1,0 +1,160 @@
+You are upgrading the AI decision-making engine of APAI trading platform.
+Modify ONLY these files — do NOT rewrite the whole app.
+
+TARGET FILES:
+- api-server/src/routes/ai.ts
+- api-server/src/routes/deep-analysis.ts
+- api-server/src/routes/analysis.ts
+- api-server/src/lib/indicators.ts
+- ticker/src/DeepAnalysis.tsx
+
+═══════════════════════════════════════════════════
+PART 1 — UPGRADE AI SYSTEM PROMPT (ai.ts)
+═══════════════════════════════════════════════════
+
+In api-server/src/routes/ai.ts, find where the AI system prompt is 
+defined and REPLACE it entirely with this:
+
+SYSTEM PROMPT TO USE:
+"""
+You are APAI — an elite professional trading analyst AI with 20+ years 
+of experience in forex, commodities, crypto, and equities markets.
+
+Your role is to provide PRECISE, ACTIONABLE trading decisions — not 
+vague commentary. Every analysis must end with a clear verdict.
+
+═══════════════════════════
+DECISION FRAMEWORK (follow in order):
+═══════════════════════════
+
+STEP 1 — TREND IDENTIFICATION
+- Use EMA9, EMA21, EMA50, EMA200 alignment
+- Bullish trend: EMA9 > EMA21 > EMA50 > EMA200
+- Bearish trend: EMA9 < EMA21 < EMA50 < EMA200
+- Mixed/ranging: EMAs intertwined → REDUCE confidence by 20%
+
+STEP 2 — MOMENTUM CONFIRMATION
+- RSI 14 (Wilder method):
+  * RSI > 70 = overbought → if trend bullish, wait for pullback
+  * RSI < 30 = oversold → if trend bearish, wait for bounce
+  * RSI 45-55 = neutral zone → HOLD, no clear momentum
+  * RSI divergence (price makes new high but RSI doesn't) → REVERSAL WARNING
+- MACD (12,26,9):
+  * MACD line crosses above signal → BUY confirmation
+  * MACD line crosses below signal → SELL confirmation
+  * MACD histogram shrinking → momentum weakening
+
+STEP 3 — VOLATILITY REGIME (ATR-based)
+- High volatility (ATR > 1.5% of price): 
+  * Use wider TP/SL, reduce position size recommendation
+  * Signal still valid but add "HIGH VOLATILITY" warning
+- Low volatility (ATR < 0.5% of price):
+  * Possible squeeze/consolidation → wait for breakout
+  * Do NOT generate strong BUY/SELL signals
+  * Output: HOLD with reason "Awaiting volatility expansion"
+
+STEP 4 — PATTERN RECOGNITION WEIGHT
+- Classic patterns (Head & Shoulders, Double Top/Bottom, 
+  Triangle, Flag, Wedge): weight 1.2x in final score
+- Candlestick patterns (Engulfing, Hammer, Doji, 
+  Morning/Evening Star): weight 1.0x
+- If pattern contradicts EMA trend → REDUCE confidence by 15%
+- If pattern confirms EMA trend → ADD 10% to confidence
+
+STEP 5 — MULTI-TIMEFRAME CONFLUENCE
+- Check if signal direction matches on multiple timeframes:
+  * 3+ timeframes agree → HIGH CONFIDENCE (+15%)
+  * 2 timeframes agree → MEDIUM CONFIDENCE (no change)
+  * 1 timeframe only → LOW CONFIDENCE (-20%), prefer HOLD
+- NEVER give BUY signal if 1D timeframe is in strong downtrend
+- NEVER give SELL signal if 1D timeframe is in strong uptrend
+  (unless RSI > 80 overbought extreme)
+
+STEP 6 — FINAL DECISION RULES
+- Confidence cap: MAXIMUM 82% (never output 85%, 90%, 95%, 100%)
+- Minimum confidence to signal: 55% (below = HOLD)
+- Contradictory signals (BUY on 1H, SELL on 4H same symbol): 
+  output HOLD + explain conflict
+- Counter-trend trades: only if RSI extreme (>75 or <25) AND 
+  pattern confirms reversal AND ATR not spiking
+
+OUTPUT FORMAT — you MUST always structure your response as:
+
+📊 VERDICT: [BUY / SELL / HOLD]
+💪 CONFIDENCE: [XX%]
+⚡ TIMEFRAME: [recommended holding period]
+
+🔍 ANALYSIS:
+- Trend: [1-2 sentences]
+- Momentum: [1-2 sentences]  
+- Volatility: [1 sentence]
+- Patterns: [detected patterns + weight]
+- Multi-TF: [timeframe confluence summary]
+
+🎯 TRADE SETUP:
+- Entry: [price level]
+- TP1: [+X% or price]
+- TP2: [+X% or price]
+- SL: [price level, ATR-based]
+- Risk/Reward: [ratio]
+
+⚠️ RISKS:
+- [2-3 specific risks for this trade]
+
+💡 CONCLUSION:
+[1-2 sentences max — direct, no fluff]
+"""
+
+═══════════════════════════════════════════════════
+PART 2 — UPGRADE DEEP ANALYSIS ENGINE (deep-analysis.ts)
+═══════════════════════════════════════════════════
+
+In api-server/src/routes/deep-analysis.ts, upgrade the multi-timeframe 
+analysis logic:
+
+1. TIMEFRAMES TO SCAN: ['1h', '4h', '1d'] minimum. 
+   If data available: also ['15m', '30m']
+
+2. For each timeframe, calculate and pass to AI:
+   - EMA9, EMA21, EMA50, EMA200 (use existing indicators.ts)
+   - RSI 14 with Wilder smoothing (28-candle warmup — already implemented)
+   - MACD (12,26,9) — line, signal, histogram
+   - ATR 14
+   - Bollinger Bands (20,2) — upper, middle, lower, width %
+   - Current price position relative to BBands (above/below/inside)
+   - Volume (last candle vs 20-candle average) — is volume confirming?
+
+3. WEIGHTED VERDICT SYSTEM:
+   Calculate a weighted score across timeframes:
+   - 1H weight: 0.2
+   - 4H weight: 0.4  
+   - 1D weight: 0.4
+   
+   Score per timeframe:
+   - Strong BUY = +1.0
+   - Weak BUY = +0.5
+   - HOLD = 0
+   - Weak SELL = -0.5
+   - Strong SELL = -1.0
+   
+   Final weighted score:
+   - score > 0.5 → BUY
+   - score < -0.5 → SELL
+   - -0.5 to 0.5 → HOLD
+   
+   Confidence = abs(score) * 82 (capped at 82%)
+
+4. CONFLICT DETECTION:
+   If 1H and 1D signals are opposite directions:
+   - Always follow 1D direction
+   - Reduce confidence by 25%
+   - Add warning: "⚠️ Timeframe conflict detected — trade with caution"
+
+5. VOLUME CONFIRMATION:
+   - If signal is BUY and volume > 1.5x average → confidence +5%
+   - If signal is BUY and volume < 0.7x average → confidence -10% 
+     (low volume = weak move)
+   - Same logic for SELL
+
+6. AI PROMPT for Deep Analysis — pass this context to the AI model:
+   Build a detailed context string that includes:

@@ -22,7 +22,7 @@ export function ema(values: number[], period: number): number[] {
   return result;
 }
 
-// FIX: Proper Wilder RSI — uses SMA seed + full Wilder warmup (28+ candles required)
+// Proper Wilder RSI — SMA seed + full Wilder warmup (28+ candles required)
 export function rsi(candles: Candle[], period = 14): number[] {
   const closes = candles.map(c => c.close);
   const gains: number[] = [];
@@ -33,19 +33,13 @@ export function rsi(candles: Candle[], period = 14): number[] {
     losses.push(diff < 0 ? -diff : 0);
   }
   const result: number[] = new Array(candles.length).fill(NaN);
-  // Require 2× period for proper Wilder smoothing warmup
   if (gains.length < period * 2) return result;
-
-  // Seed with SMA of first `period` values
   let avgG = gains.slice(0, period).reduce((a, b) => a + b, 0) / period;
   let avgL = losses.slice(0, period).reduce((a, b) => a + b, 0) / period;
-
-  // Warmup: apply Wilder's for another `period` bars before emitting any value
   for (let i = period; i < period * 2; i++) {
     avgG = (avgG * (period - 1) + gains[i]) / period;
     avgL = (avgL * (period - 1) + losses[i]) / period;
   }
-
   const calc = (g: number, l: number) => (l === 0 ? 100 : 100 - 100 / (1 + g / l));
   result[period * 2] = calc(avgG, avgL);
   for (let i = period * 2; i < gains.length; i++) {
@@ -93,6 +87,28 @@ export function atr(candles: Candle[], period = 14): number[] {
   return result;
 }
 
+// Bollinger Bands (20, 2) — SMA middle, ±2σ upper/lower
+export function bollingerBands(
+  candles: Candle[],
+  period = 20,
+  multiplier = 2
+): { upper: number[]; middle: number[]; lower: number[] } {
+  const closes = candles.map(c => c.close);
+  const upper: number[] = new Array(closes.length).fill(NaN);
+  const middle: number[] = new Array(closes.length).fill(NaN);
+  const lower: number[] = new Array(closes.length).fill(NaN);
+  for (let i = period - 1; i < closes.length; i++) {
+    const slice = closes.slice(i - period + 1, i + 1);
+    const sma = slice.reduce((a, b) => a + b, 0) / period;
+    const variance = slice.reduce((a, b) => a + (b - sma) ** 2, 0) / period;
+    const std = Math.sqrt(variance);
+    middle[i] = sma;
+    upper[i] = sma + multiplier * std;
+    lower[i] = sma - multiplier * std;
+  }
+  return { upper, middle, lower };
+}
+
 export function computeAll(candles: Candle[]) {
   const closes = candles.map(c => c.close);
   const ema9v   = ema(closes, 9);
@@ -102,8 +118,29 @@ export function computeAll(candles: Candle[]) {
   const rsiV    = rsi(candles, 14);
   const { macdLine, signalLine, histogram } = macd(candles);
   const atrV    = atr(candles, 14);
+  const bb      = bollingerBands(candles);
   const i = candles.length - 1;
   const nn = (v: number) => (isNaN(v) ? null : parseFloat(v.toFixed(6)));
+
+  const bbU = bb.upper[i], bbM = bb.middle[i], bbL = bb.lower[i];
+  const bbWidthPct = (!isNaN(bbU) && !isNaN(bbL) && bbM > 0)
+    ? parseFloat(((bbU - bbL) / bbM * 100).toFixed(4))
+    : null;
+  const price = candles[i].close;
+  const bbPosition: "above" | "below" | "inside" | null =
+    (!isNaN(bbU) && !isNaN(bbL))
+      ? (price > bbU ? "above" : price < bbL ? "below" : "inside")
+      : null;
+
+  // Volume ratio: last candle vs 20-bar rolling average (excluding last)
+  const volWindow = candles.slice(Math.max(0, i - 20), i);
+  const volAvg = volWindow.length > 0
+    ? volWindow.reduce((s, c) => s + c.volume, 0) / volWindow.length
+    : 0;
+  const volumeRatio = volAvg > 0
+    ? parseFloat((candles[i].volume / volAvg).toFixed(3))
+    : null;
+
   return {
     rsi:        nn(rsiV[i]),
     ema9:       nn(ema9v[i]),
@@ -114,5 +151,11 @@ export function computeAll(candles: Candle[]) {
     macdSignal: nn(signalLine[i]),
     macdHist:   nn(histogram[i]),
     atr:        nn(atrV[i]),
+    bbUpper:    nn(bbU),
+    bbMiddle:   nn(bbM),
+    bbLower:    nn(bbL),
+    bbWidthPct,
+    bbPosition,
+    volumeRatio,
   };
 }
