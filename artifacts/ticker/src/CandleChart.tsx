@@ -494,7 +494,18 @@ export default function CandleChart({ candles, symbol, interval, chartType = "ca
       rsiOSRef.current?.setData(times.map(t => ({ time: t, value: 0 })));
     }
 
-    mainChartRef.current?.timeScale().fitContent();
+    // Show the most recent ~200 candles by default (TradingView style).
+    // Historical candles are still loaded — scroll left to see them.
+    // fitContent() would squish all 1000 bars into the width, leaving a blank left area.
+    const totalBars = unique.length;
+    const visibleBars = Math.min(200, totalBars);
+    const ts = mainChartRef.current?.timeScale();
+    if (ts && totalBars > 0) {
+      ts.setVisibleLogicalRange({
+        from: totalBars - visibleBars,
+        to: totalBars + 3, // small right-side padding
+      });
+    }
   }, [candles, symbol, interval, chartType, indMode]);
 
   // ── Prix synchronized avec dernière candle ────────────────────────────────
