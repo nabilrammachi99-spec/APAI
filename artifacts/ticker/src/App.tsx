@@ -12,6 +12,8 @@ import PricingModal from "./PricingModal";
 import { getUserTier, setUserTier, type Tier } from "./lib/subscription";
 import { t } from "./i18n";
 import type { Lang } from "./i18n";
+import { useChartAgent } from "./hooks/useChartAgent";
+import ChartAgent from "./ChartAgent";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface Candle { time: number; open: number; high: number; low: number; close: number; volume: number; }
@@ -168,6 +170,10 @@ export default function App() {
     setUserTier(t);
     setTier(t);
   };
+
+  // ── AI Chart Agent ─────────────────────────────────────────────────────────
+  const agent = useChartAgent();
+  const [showAgent, setShowAgent] = useState(false);
 
   // Show landing page if not yet entered
   if (!entered) {
@@ -493,6 +499,14 @@ export default function App() {
           >
             💬 {t(lang, "aiChat")}
           </button>
+          <button
+            className={`ai-chat-open-btn ${showAgent ? "agent-btn-active" : ""}`}
+            onClick={() => setShowAgent(v => !v)}
+            title="AI Chart Agent — autonomous chart markup"
+            style={{ background: showAgent ? "rgba(34,197,94,0.15)" : undefined, borderColor: showAgent ? "#22c55e66" : undefined, color: showAgent ? "#22c55e" : undefined }}
+          >
+            ⬡ AI AGENT
+          </button>
         </div>
       </div>
 
@@ -508,7 +522,7 @@ export default function App() {
       {/* Chart */}
       <div className="t-chart-container">
         {/* ✅ FIX: pass candlePrice (last candle close) — eliminates nudge/chart desync */}
-        <CandleChart candles={candles} symbol={selected} interval={activeTf} chartType={chartType} price={candlePrice} />
+        <CandleChart candles={candles} symbol={selected} interval={activeTf} chartType={chartType} price={candlePrice} agentDrawings={agent.drawings} />
       </div>
 
       {/* Indicator bar */}
@@ -558,6 +572,16 @@ export default function App() {
           symbol={selected}
           interval={activeTf}
           onClose={() => setShowChat(false)}
+        />
+      )}
+
+      {/* AI Chart Agent panel (desktop only) */}
+      {showAgent && !isMobile && (
+        <ChartAgent
+          symbol={selected}
+          timeframe={activeTf}
+          agent={agent}
+          onClose={() => setShowAgent(false)}
         />
       )}
     </main>

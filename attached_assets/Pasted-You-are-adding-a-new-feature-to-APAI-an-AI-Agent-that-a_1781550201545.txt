@@ -1,0 +1,291 @@
+You are adding a new feature to APAI: an AI Agent that autonomously 
+controls the chart like an expert trader sitting in front of it.
+This is a NEW feature — do NOT modify existing chart logic.
+
+NEW FILES TO CREATE:
+- ticker/src/ChartAgent.tsx
+- ticker/src/hooks/useChartAgent.ts
+- api-server/src/routes/chart-agent.ts
+
+MODIFY:
+- ticker/src/CandleChart.tsx (add agent overlay + hook connection)
+- ticker/src/App.tsx (add ChartAgent panel)
+- api-server/src/routes/index.ts (register new route)
+
+═══════════════════════════════════════════════════
+PART 1 — CHART AGENT BACKEND (chart-agent.ts)
+═══════════════════════════════════════════════════
+
+Create api-server/src/routes/chart-agent.ts
+
+This route receives chart data and returns a sequence of ACTIONS
+that the AI agent will execute on the chart step by step.
+
+ENDPOINT: POST /api/chart-agent/analyze
+
+REQUEST BODY:
+{
+  symbol: string,
+  timeframe: string,
+  candles: Array<{time, open, high, low, close, volume}>,
+  indicators: {
+    ema9: number[],
+    ema21: number[],
+    ema50: number[],
+    ema200: number[],
+    rsi: number[],
+    macd: { macd: number[], signal: number[], histogram: number[] },
+    bb: { upper: number[], middle: number[], lower: number[] },
+    atr: number[]
+  },
+  currentPrice: number
+}
+
+RESPONSE: stream of JSON actions (use Server-Sent Events / SSE):
+
+Each action has this format:
+{
+  type: 'SPEAK' | 'DRAW_LINE' | 'DRAW_ZONE' | 'DRAW_ARROW' | 
+        'HIGHLIGHT_CANDLE' | 'DRAW_FIB' | 'POINT_INDICATOR' | 
+        'REMOVE_ALL' | 'VERDICT',
+  delay: number,  // ms to wait before executing this action
+  payload: object // depends on type — see below
+}
+
+ACTION TYPES & PAYLOADS:
+
+SPEAK: { text: string, duration: number }
+  → Show text bubble next to agent avatar, like trader talking
+
+DRAW_LINE: { 
+  x1: unix_time, y1: price, 
+  x2: unix_time, y2: price, 
+  color: string, width: number, 
+  label: string, style: 'solid'|'dashed'|'dotted'
+}
+
+DRAW_ZONE: { 
+  yTop: price, yBottom: price, 
+  color: string, opacity: number, 
+  label: string 
+}
+  → Horizontal zone (support/resistance area)
+
+DRAW_ARROW: { 
+  x: unix_time, y: price, 
+  direction: 'up'|'down', 
+  color: string, size: number, 
+  label: string 
+}
+
+HIGHLIGHT_CANDLE: { 
+  x: unix_time, 
+  color: string, 
+  label: string 
+}
+  → Put a glow/border around a specific candle
+
+DRAW_FIB: { 
+  highTime: unix_time, highPrice: price,
+  lowTime: unix_time, lowPrice: price,
+  color: string 
+}
+  → Draw fibonacci retracement between 2 points
+
+POINT_INDICATOR: { 
+  indicator: 'RSI'|'MACD'|'BB', 
+  x: unix_time, 
+  label: string, 
+  color: string 
+}
+  → Flash/highlight a specific point on an indicator panel
+
+REMOVE_ALL: {}
+  → Clear all agent drawings from chart
+
+VERDICT: { 
+  direction: 'BUY'|'SELL'|'HOLD',
+  confidence: number,
+  entry: number,
+  tp1: number, tp2: number,
+  sl: number,
+  reasoning: string
+}
+
+AI SYSTEM PROMPT for chart-agent.ts:
+Send this to the AI model (Groq llama-3.3-70b-versatile):
+
+"""
+You are an elite trading analyst AI controlling a live chart.
+You will analyze the chart data provided and respond with a 
+sequence of actions that visually show your analysis, 
+like an expert trader marking up a chart in real-time.
+
+Think step by step like a professional trader:
+1. First SPEAK to introduce what you see
+2. DRAW key support/resistance zones
+3. DRAW trend lines (connect swing highs/lows)
+4. HIGHLIGHT important candles (key reversals, breakouts)
+5. DRAW fibonacci if there was a significant move
+6. POINT to relevant RSI/MACD signals
+7. DRAW final BUY/SELL arrow if signal is clear
+8. End with VERDICT
+
+RULES:
+- Maximum 15 actions total per analysis
+- Each SPEAK text: maximum 15 words, clear and direct
+- Use these colors:
+  * Support zones: rgba(34,197,94,0.15) with #22c55e border
+  * Resistance zones: rgba(239,68,68,0.15) with #ef4444 border
+  * Bullish trend lines: #22c55e
+  * Bearish trend lines: #ef4444
+  * Neutral/fib lines: #f59e0b
+  * BUY arrows: #22c55e
+  * SELL arrows: #ef4444
+- Delays between actions: 800ms to 1500ms 
+  (gives cinematic feel, not too fast not too slow)
+- NEVER draw on the last 5 candles (leave room for price action)
+- Confidence cap: 82% maximum
+- If no clear signal: VERDICT with HOLD and explain why
+
+RESPOND ONLY WITH A JSON ARRAY of actions. No text outside JSON.
+Example format:
+[
+  {"type":"SPEAK","delay":0,"payload":{"text":"Analyzing XAU/USD 1H — strong uptrend detected","duration":2000}},
+  {"type":"DRAW_ZONE","delay":1000,"payload":{"yTop":3380,"yBottom":3360,"color":"rgba(34,197,94,0.15)","opacity":0.15,"label":"Strong Support"}},
+  ...
+]
+"""
+
+IMPLEMENTATION:
+1. Parse candles + indicators in the route
+2. Build a detailed context string with all the data
+3. Call Groq API (llama-3.3-70b-versatile) with the system prompt
+4. Parse the JSON array from AI response
+5. Return actions via SSE stream, one by one with their delays
+   OR return all actions at once as JSON array (simpler — do this)
+
+═══════════════════════════════════════════════════
+PART 2 — CHART AGENT HOOK (useChartAgent.ts)
+═══════════════════════════════════════════════════
+
+Create ticker/src/hooks/useChartAgent.ts
+
+This hook manages the agent state and executes actions on the chart.
+
+```typescript
+interface AgentAction {
+  type: string;
+  delay: number;
+  payload: any;
+}
+
+interface UseChartAgentReturn {
+  isAnalyzing: boolean;
+  isPlaying: boolean;
+  currentSpeech: string | null;
+  verdict: VerdictPayload | null;
+  drawings: Drawing[];
+  startAnalysis: (symbol: string, timeframe: string) => Promise<void>;
+  stopAnalysis: () => void;
+  clearDrawings: () => void;
+}
+```
+
+LOGIC:
+1. startAnalysis():
+   - Set isAnalyzing = true
+   - Fetch current candles + indicators from existing APIs
+   - POST to /api/chart-agent/analyze
+   - Receive actions array
+   - Set isAnalyzing = false, isPlaying = true
+   - Execute actions one by one with setTimeout using action.delay
+   - Each action updates state (drawings array, currentSpeech, verdict)
+
+2. Action execution:
+   - SPEAK → set currentSpeech = payload.text, 
+     clear after payload.duration ms
+   - DRAW_LINE → add to drawings state array
+   - DRAW_ZONE → add to drawings state array  
+   - DRAW_ARROW → add to drawings state array
+   - HIGHLIGHT_CANDLE → add to drawings state array
+   - DRAW_FIB → add to drawings state array
+   - POINT_INDICATOR → emit event to indicator panels
+   - REMOVE_ALL → clear drawings array
+   - VERDICT → set verdict state, set isPlaying = false
+
+3. stopAnalysis():
+   - Clear all pending timeouts
+   - Set isPlaying = false
+   - Keep drawings visible
+
+4. clearDrawings():
+   - Clear drawings array
+   - Clear verdict
+   - Clear speech
+
+═══════════════════════════════════════════════════
+PART 3 — CHART AGENT UI (ChartAgent.tsx)
+═══════════════════════════════════════════════════
+
+Create ticker/src/ChartAgent.tsx
+
+This is the agent panel that sits BESIDE or BELOW the chart.
+
+LAYOUT:
+┌─────────────────────────────────────────┐
+│  🤖 AI CHART AGENT          [ANALYZE] │
+│  ─────────────────────────────────────  │
+│  [Avatar: animated robot icon]          │
+│  💬 "Analyzing XAU/USD 1H..."          │
+│  ─────────────────────────────────────  │
+│  ⏳ ANALYZING... (spinner)              │
+│  OR                                     │
+│  📊 VERDICT:                           │
+│     🟢 BUY | Confidence: 75%           │
+│     Entry: $3,342.50                    │
+│     TP1: $3,365.00 (+0.67%)            │
+│     TP2: $3,390.00 (+1.42%)            │
+│     SL:  $3,325.00 (-0.52%)            │
+│     R/R: 1:2.1                         │
+│     "Strong support bounce + RSI       │
+│      oversold recovery confirmed"       │
+│  ─────────────────────────────────────  │
+│  [🗑️ Clear Drawings] [🔄 Re-Analyze]   │
+└─────────────────────────────────────────┘
+
+DESIGN:
+- Dark panel, same theme as existing APAI
+- Agent avatar: animated SVG robot face 
+  * Idle: eyes blinking slowly
+  * Analyzing: eyes spinning / loading
+  * Speaking: mouth animates (open/close)
+  * BUY verdict: eyes turn green, thumbs up
+  * SELL verdict: eyes turn red, thumbs down
+- Speech bubble above avatar shows currentSpeech text
+  * Animate text character by character (typewriter effect)
+  * Fade out after duration
+- Verdict card:
+  * BUY = green gradient background
+  * SELL = red gradient background  
+  * HOLD = yellow/grey gradient
+  * Confidence shown as animated progress bar
+  * TP/SL prices with % change
+  * R/R ratio calculated and shown
+- Buttons:
+  * [ANALYZE] = primary green button, triggers startAnalysis()
+    Shows spinner + "ANALYZING..." while running
+  * [Clear Drawings] = ghost button
+  * [Re-Analyze] = shown only after verdict
+
+═══════════════════════════════════════════════════
+PART 4 — CHART OVERLAY (modify CandleChart.tsx)
+═══════════════════════════════════════════════════
+
+In ticker/src/CandleChart.tsx:
+
+1. Import useChartAgent hook
+2. Accept drawings array from hook as prop or use hook directly
+3. Render drawings as SVG overlay on top of the Lightweight Chart:
+
+   Position the SVG absolutely over the chart canvas:

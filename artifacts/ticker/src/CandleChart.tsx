@@ -14,6 +14,7 @@ import {
   type Time,
   type LogicalRange,
 } from "lightweight-charts";
+import type { DrawingType } from "./hooks/useChartAgent";
 
 interface Candle {
   time: number; open: number; high: number; low: number; close: number; volume: number;
@@ -27,6 +28,7 @@ interface Props {
   interval: string;
   chartType?: ChartType;
   price?: number | null;
+  agentDrawings?: DrawingType[];
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -167,8 +169,9 @@ const CHART_BASE = {
 } as const;
 
 // ── Component ──────────────────────────────────────────────────────────────────
-export default function CandleChart({ candles, symbol, interval, chartType = "candlestick", price }: Props) {
-  const [indMode, setIndMode] = useState<"rsi" | "macd" | "bb">("rsi"); // ← NEW: added "bb"
+export default function CandleChart({ candles, symbol, interval, chartType = "candlestick", price, agentDrawings = [] }: Props) {
+  const [indMode, setIndMode] = useState<"rsi" | "macd" | "bb">("rsi");
+  const [_svgTick, setSvgTick] = useState(0); // increments on chart scroll/zoom to re-render SVG overlay
 
   const mainRef = useRef<HTMLDivElement>(null);
   const volRef  = useRef<HTMLDivElement>(null);
@@ -366,6 +369,10 @@ export default function CandleChart({ candles, symbol, interval, chartType = "ca
       });
     });
 
+    // ── SVG overlay: re-render on scroll / zoom ────────────────────────────
+    const onRangeChange = () => setSvgTick(t => t + 1);
+    main.timeScale().subscribeVisibleTimeRangeChange(onRangeChange);
+
     // ── Resize ─────────────────────────────────────────────────────────────
     const obs = new ResizeObserver(() => {
       if (mainRef.current) main.applyOptions({ width: mainRef.current.clientWidth, height: mainRef.current.clientHeight });
@@ -376,6 +383,7 @@ export default function CandleChart({ candles, symbol, interval, chartType = "ca
 
     return () => {
       obs.disconnect(); obsMain.disconnect(); obsVol.disconnect(); obsInd.disconnect();
+      main.timeScale().unsubscribeVisibleTimeRangeChange(onRangeChange);
       main.remove(); volChart.remove(); indChart.remove();
       mainChartRef.current = volChartRef.current = indChartRef.current = null;
       candleSeriesRef.current = lineSeriesRef.current = areaSeriesRef.current = null;
@@ -524,6 +532,92 @@ export default function CandleChart({ candles, symbol, interval, chartType = "ca
       {/* Main chart */}
       <div style={{ flex: "0 0 60%", position: "relative", minHeight: 0 }}>
         <div ref={mainRef} style={{ width: "100%", height: "100%" }} />
+
+        {/* ── Agent Drawing Overlay ──────────────────────────────────────── */}
+        {agentDrawings.length > 0 && (() => {
+          const ts = mainChartRef.current?.timeScale();
+          const series = candleSeriesRef.current ?? lineSeriesRef.current ?? areaSeriesRef.current;
+          if (!ts || !series) return null;
+          const tx = (t: number) => ts.timeToCoordinate(t as Time);
+          const ty = (p: number) => series.priceToCoordinate(p);
+
+          return (
+            <svg style={{ position: "absolute", top: 0, left: 0, width: "100%", height: "100%", pointerEvents: "none", overflow: "hidden" }}>
+              {agentDrawings.map((d, i) => {
+                if (d.type === "DRAW_LINE") {
+                  const x1 = tx(d.x1); const y1 = ty(d.y1);
+                  const x2 = tx(d.x2); const y2 = ty(d.y2);
+                  if (x1 === null || y1 === null || x2 === null || y2 === null) return null;
+                  const da = d.style === "dashed" ? "7 4" : d.style === "dotted" ? "2 4" : undefined;
+                  return (
+                    <g key={d.id}>
+                      <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={d.color} strokeWidth={d.width ?? 1.5} strokeDasharray={da} />
+                      {d.label && <text x={(x1+x2)/2} y={(y1+y2)/2 - 5} fill={d.color} fontSize={9} fontFamily="monospace">{d.label}</text>}
+                    </g>
+                  );
+                }
+                if (d.type === "DRAW_ZONE") {
+                  const y1 = ty(d.yTop); const y2 = ty(d.yBottom);
+                  if (y1 === null || y2 === null) return null;
+                  const yMin = Math.min(y1, y2); const h = Math.max(Math.abs(y2 - y1), 2);
+                  const bdrColor = d.color.replace(/rgba?\((\d+),\s*(\d+),\s*(\d+)[^)]*\)/, "rgba($1,$2,$3,0.7)");
+                  return (
+                    <g key={d.id}>
+                      <rect x={0} y={yMin} width="100%" height={h} fill={d.color} />
+                      <line x1={0} y1={yMin} x2="100%" y2={yMin} stroke={bdrColor} strokeWidth={1} />
+                      <line x1={0} y1={yMin+h} x2="100%" y2={yMin+h} stroke={bdrColor} strokeWidth={1} />
+                      {d.label && <text x={8} y={yMin + Math.min(13, h*0.6)} fill={bdrColor} fontSize={9} fontFamily="monospace" fontWeight="bold">{d.label}</text>}
+                    </g>
+                  );
+                }
+                if (d.type === "DRAW_ARROW") {
+                  const x = tx(d.x); const y = ty(d.y);
+                  if (x === null || y === null) return null;
+                  const s = (d.size ?? 1) * 11;
+                  const isUp = d.direction === "up";
+                  const pts = isUp
+                    ? `${x},${y} ${x-s*0.65},${y+s} ${x+s*0.65},${y+s}`
+                    : `${x},${y} ${x-s*0.65},${y-s} ${x+s*0.65},${y-s}`;
+                  return (
+                    <g key={d.id}>
+                      <polygon points={pts} fill={d.color} opacity={0.92} />
+                      {d.label && <text x={x} y={isUp ? y - 6 : y + s + 13} fill={d.color} fontSize={9} fontFamily="monospace" textAnchor="middle">{d.label}</text>}
+                    </g>
+                  );
+                }
+                if (d.type === "HIGHLIGHT_CANDLE") {
+                  const x = tx(d.x);
+                  if (x === null) return null;
+                  return <rect key={d.id} x={x - 7} y={0} width={14} height="100%" fill={d.color} opacity={0.22} />;
+                }
+                if (d.type === "DRAW_FIB") {
+                  const fibLevels = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
+                  const range = d.highPrice - d.lowPrice;
+                  const fibColors: Record<number, string> = { 0: "#94a3b8", 0.236: "#f59e0b", 0.382: "#22c55e", 0.5: "#38bdf8", 0.618: "#22c55e", 0.786: "#f59e0b", 1: "#94a3b8" };
+                  return (
+                    <g key={`fib-${i}`}>
+                      {fibLevels.map(lvl => {
+                        const price = d.highPrice - range * lvl;
+                        const yy = ty(price);
+                        if (yy === null) return null;
+                        const fc = fibColors[lvl] ?? d.color;
+                        return (
+                          <g key={lvl}>
+                            <line x1={0} y1={yy} x2="100%" y2={yy} stroke={fc} strokeWidth={1} strokeDasharray="5 3" opacity={0.75} />
+                            <text x={10} y={yy - 3} fill={fc} fontSize={8} fontFamily="monospace" opacity={0.9}>
+                              {(lvl * 100).toFixed(1)}% — {price.toFixed(2)}
+                            </text>
+                          </g>
+                        );
+                      })}
+                    </g>
+                  );
+                }
+                return null;
+              })}
+            </svg>
+          );
+        })()}
 
         {/* OHLC overlay — top left */}
         <div

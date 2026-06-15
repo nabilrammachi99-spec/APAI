@@ -9,6 +9,7 @@ import allSignalsRouter from "./allsignals.js";
 import deepAnalysisRouter from "./deep-analysis.js";
 import authRouter from "./auth.js";
 import agentRouter from "./agent.js";
+import chartAgentRouter from "./chart-agent.js";
 
 const router: IRouter = Router();
 router.use(healthRouter);
@@ -21,5 +22,6 @@ router.use(allSignalsRouter);
 router.use(deepAnalysisRouter);
 router.use(authRouter);
 router.use("/agent", agentRouter);
+router.use(chartAgentRouter);
 
 export default router;
