@@ -31,11 +31,17 @@ const YAHOO_MAP: Record<string, string> = {
   QQQ: "QQQ",
 };
 
-// Metals: use stooq spot prices (GC=F / SI=F are futures with a premium offset)
+// Metals: stooq spot for daily/weekly only (intraday stooq data is unreliable for spot metals)
+// For intraday, fall back to Yahoo GC=F / SI=F futures (close enough for technical analysis)
 const STOOQ_METALS: Record<string, string> = {
   XAUUSD: "xauusd",
   XAGUSD: "xagusd",
 };
+const YAHOO_METALS_INTRADAY: Record<string, string> = {
+  XAUUSD: "GC=F",
+  XAGUSD: "SI=F",
+};
+const STOOQ_DAILY_ONLY = new Set(["1d", "1w"]);
 
 function yahooParams(interval: string): { yInterval: string; range: string } {
   const map: Record<string, { yInterval: string; range: string }> = {
@@ -197,7 +203,30 @@ export async function getCandles(symbol: string, interval: string, limit = 300):
   let candles: Candle[];
   try {
     if (STOOQ_METALS[symbol]) {
-      candles = await fetchStooqCandles(STOOQ_METALS[symbol], interval, limit);
+      if (STOOQ_DAILY_ONLY.has(interval)) {
+        // Daily/weekly: use stooq spot — accurate prices
+        candles = await fetchStooqCandles(STOOQ_METALS[symbol], interval, limit);
+      } else {
+        // Intraday: stooq spot doesn't provide reliable minute/hour data — use Yahoo futures
+        const yahooSym = YAHOO_METALS_INTRADAY[symbol] ?? "GC=F";
+        const { yInterval, range } = yahooParams(interval);
+        const url = `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSym)}?range=${range}&interval=${yInterval}&includePrePost=false`;
+        const res = await fetch(url, { signal: AbortSignal.timeout(10000), headers: { "User-Agent": "Mozilla/5.0" } });
+        if (!res.ok) throw new Error(`Yahoo metals intraday ${res.status}`);
+        const json = await res.json() as { chart: { result: Array<{ timestamp: number[]; indicators: { quote: Array<{ open: number[]; high: number[]; low: number[]; close: number[]; volume: number[] }> } }> | null } };
+        const result = json.chart.result?.[0];
+        if (!result) throw new Error("Yahoo metals: no result");
+        const { timestamp, indicators } = result;
+        const q = indicators.quote[0];
+        candles = [];
+        for (let i = 0; i < timestamp.length; i++) {
+          if (q.open[i] == null || q.close[i] == null) continue;
+          candles.push({ time: timestamp[i], open: q.open[i], high: q.high[i], low: q.low[i], close: q.close[i], volume: q.volume[i] ?? 0 });
+        }
+        if (interval === "4h") candles = aggregateNh(candles, 4).slice(-limit);
+        else if (interval === "2h") candles = aggregateNh(candles, 2).slice(-limit);
+        else candles = candles.slice(-limit);
+      }
     } else if (YAHOO_MAP[symbol]) {
       candles = await fetchYahoo(symbol, interval, limit);
     } else {
