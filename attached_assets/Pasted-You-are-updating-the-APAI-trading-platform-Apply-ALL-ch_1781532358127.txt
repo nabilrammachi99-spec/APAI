@@ -1,0 +1,169 @@
+You are updating the APAI trading platform. Apply ALL changes below carefully. Do NOT rewrite the whole app — only modify the specific files mentioned.
+
+═══════════════════════════════════════════
+PART 1 — FIX XAU/USD PRICE (CRITICAL)
+═══════════════════════════════════════════
+
+FILE: api-server/src/lib/candleFetcher.ts
+FILE: api-server/src/routes/prices.ts
+
+PROBLEM: XAU/USD is showing ~$4382 but the real gold spot price is ~$3360. 
+There is a $20+ offset/error in the price data. This is likely because the 
+data source is returning incorrect or futures-adjusted prices.
+
+FIX — Do the following:
+
+1. In candleFetcher.ts, find where XAU/USD (or XAUUSD) price is fetched 
+   from stooq.com. The current URL likely uses "gc.f" (gold futures) or 
+   has a wrong symbol. Change the symbol to use the correct stooq spot 
+   gold URL: https://stooq.com/q/d/l/?s=xauusd&i=d for daily or 
+   https://stooq.com/q/d/l/?s=xauusd&i=5 for 5min candles.
+
+2. Make sure NO price offset or adjustment is applied to XAU/USD. 
+   Remove any hardcoded addition/subtraction on the raw price value.
+
+3. In prices.ts route, verify that the price returned for XAU/USD uses 
+   the same corrected source. Add a console.log to show the raw fetched 
+   price vs displayed price for debugging.
+
+4. Also fix XAG/USD (silver) using symbol "xagusd" on stooq if it has 
+   the same issue.
+
+5. After fix, the XAU/USD price displayed must match real gold spot 
+   price (~$3300–$3400 range as of June 2026).
+
+═══════════════════════════════════════════
+PART 2 — SUBSCRIPTION TIERS SYSTEM
+═══════════════════════════════════════════
+
+FILES TO MODIFY:
+- ticker/src/App.tsx
+- ticker/src/LandingPage.tsx
+- ticker/src/SignalsPage.tsx
+- api-server/src/routes/signals.ts
+- api-server/src/routes/analysis.ts
+- api-server/src/routes/deep-analysis.ts
+
+Create a 3-tier subscription system with the following rules:
+
+── TIER 1: FREE ──────────────────────────
+- Access to: 3 symbols only (XAU/USD, BTC/USD, EUR/USD)
+- Timeframes: 4H and 1D only
+- Signals: delayed by 30 minutes (add timestamp check)
+- AI Analysis: basic only (no Deep Analysis)
+- AI Chat: limited to 5 messages per day
+- No signal scanner access
+- Show "UPGRADE" badge/button on locked features
+
+── TIER 2: PRO — $19/month ──────────────
+- Access to: all symbols (crypto + forex + stocks)
+- Timeframes: 1H, 4H, 1D
+- Signals: real-time, no delay
+- AI Analysis: full access
+- Deep Analysis: access
+- AI Chat: unlimited
+- Signal scanner: access (4H and 1D)
+- Label: "PRO" badge in green
+
+── TIER 3: PREMIUM — $49/month ──────────
+- Everything in PRO, PLUS:
+- Timeframes: ALL (1M, 5M, 15M, 30M, 1H, 4H, 1D, 1W)
+- Signal scanner: ALL timeframes including 1M, 5M, 15M
+- AI makes decisions on small timeframes (scalping mode)
+- Priority AI response (faster)
+- Custom alerts (email/push)
+- Label: "PREMIUM" badge in gold/yellow
+- Exclusive: "SCALPING MODE" toggle in UI
+
+IMPLEMENTATION:
+1. Create a file: ticker/src/lib/subscription.ts
+   - Export a userTier variable (default: 'free')
+   - Export helper functions: canAccessSymbol(symbol, tier), 
+     canAccessTimeframe(tf, tier), isSignalDelayed(tier)
+   - For now, use localStorage to store tier ('free'|'pro'|'premium')
+   - Add a DEV override: if localStorage has 'apai_dev_tier' key, 
+     use that value (so we can test without payment)
+
+2. In ticker/src/App.tsx:
+   - Read tier from localStorage on mount
+   - Pass tier as prop to child components
+   - Show a banner at top if tier is 'free': 
+     "🔒 You are on Free plan — Upgrade to PRO for real-time signals"
+     with a button "Upgrade Now" that opens a pricing modal
+
+3. Create ticker/src/PricingModal.tsx:
+   - Beautiful modal showing 3 tiers side by side
+   - Dark theme matching existing APAI style
+   - Each tier shows: name, price, features list with ✅ checkmarks
+   - FREE tier: grey card
+   - PRO tier: green card with "MOST POPULAR" label
+   - PREMIUM tier: gold/yellow card with "BEST VALUE" label
+   - For now, clicking "Subscribe" on PRO or PREMIUM just sets 
+     localStorage('apai_user_tier', 'pro') or 'premium' 
+     (Stripe integration will come later)
+   - Add a note: "Payment integration coming soon — test for free now"
+
+4. In ticker/src/SignalsPage.tsx:
+   - If tier is 'free', blur/lock signals that are not XAU/USD, 
+     BTC/USD, EUR/USD with a lock icon overlay
+   - If signal timeframe is 1M/5M/15M and tier is not 'premium', 
+     show lock overlay
+
+5. In api-server/src/routes/signals.ts:
+   - Keep all signals generated normally on the backend
+   - Add a 'tier_required' field to each signal:
+     - 1M, 5M, 15M → tier_required: 'premium'
+     - 1H → tier_required: 'pro'
+     - 4H, 1D → tier_required: 'free'
+   - Frontend will use this to show/hide signals based on user tier
+
+═══════════════════════════════════════════
+PART 3 — ENABLE ALL TIMEFRAMES IN SIGNALS
+═══════════════════════════════════════════
+
+FILE: api-server/src/routes/signals.ts
+FILE: api-server/src/routes/allsignals.ts
+FILE: ticker/src/SignalsPage.tsx
+
+PROBLEM: Active Signals panel only shows 4H and 1D signals. 
+We need ALL timeframes to generate signals.
+
+FIX:
+1. In signals.ts and allsignals.ts backend routes:
+   - Add these timeframes to signal generation loop: 
+     ['1m', '5m', '15m', '30m', '1h', '4h', '1d']
+   - For each symbol, generate signals for ALL timeframes above
+   - Each signal must include: symbol, timeframe, direction (BUY/SELL/HOLD),
+     confidence, entry, tp1, sl, patterns[], indicators{rsi, macd}, 
+     tier_required field (see Part 2 above)
+
+2. In ticker/src/SignalsPage.tsx:
+   - Add timeframe filter tabs at the top: 
+     ALL | 1M | 5M | 15M | 30M | 1H | 4H | 1D
+   - Default selected: ALL
+   - Filter displayed signals by selected timeframe tab
+   - Locked signals (wrong tier) show blurred with lock icon
+
+3. Make sure RSI, MACD, EMA are correctly calculated for ALL timeframes
+   using the same Wilder RSI method already implemented (28-candle warmup)
+
+4. AI signal accuracy improvement for small timeframes:
+   - For 1M and 5M signals, add ATR-based noise filter: 
+     if candle body < 30% of ATR, mark signal as WEAK (lower confidence)
+   - For 15M and 30M, use BB squeeze detection: 
+     if Bollinger Bands width < 1% of price, mark as CONSOLIDATION 
+     (hold signal regardless of RSI/MACD)
+
+═══════════════════════════════════════════
+AFTER ALL CHANGES:
+═══════════════════════════════════════════
+
+1. Rebuild the app: run build command for both api-server and ticker
+2. Make sure no TypeScript errors
+3. Test that:
+   - XAU/USD shows correct price (~$3300–$3400)
+   - Pricing modal opens when clicking "Upgrade Now"
+   - Signal scanner shows timeframe tabs
+   - Small timeframe signals are locked for free/pro users
+4. Do NOT break existing features: chart, deep analysis, AI chat, 
+   Google OAuth, language switcher (AR/FR/EN)

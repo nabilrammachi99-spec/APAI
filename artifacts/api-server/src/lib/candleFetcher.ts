@@ -14,45 +14,121 @@ function cacheTTL(interval: string): number {
   return map[interval] ?? 60_000;
 }
 
-// Yahoo Finance symbol mapping (all symbols — Binance is geo-blocked on Replit)
+// Yahoo Finance symbol mapping (crypto + forex + stocks/indices)
 const YAHOO_MAP: Record<string, string> = {
-  // Crypto
   BTCUSD: "BTC-USD",
   ETHUSD: "ETH-USD",
-  // Forex
   EURUSD: "EURUSD=X",
   GBPUSD: "GBPUSD=X",
   USDJPY: "USDJPY=X",
   USDCAD: "USDCAD=X",
-  // Metals — gold/silver futures (spot equivalent, real-time)
-  XAUUSD: "GC=F",
-  XAGUSD: "SI=F",
-  // Stocks
   AAPL: "AAPL",
   MSFT: "MSFT",
   TSLA: "TSLA",
   AMZN: "AMZN",
   NVDA: "NVDA",
-  // Indices
   SPY: "SPY",
   QQQ: "QQQ",
 };
 
-// Yahoo interval → range map
+// Metals: use stooq spot prices (GC=F / SI=F are futures with a premium offset)
+const STOOQ_METALS: Record<string, string> = {
+  XAUUSD: "xauusd",
+  XAGUSD: "xagusd",
+};
+
 function yahooParams(interval: string): { yInterval: string; range: string } {
   const map: Record<string, { yInterval: string; range: string }> = {
-    "1m":  { yInterval: "1m",  range: "1d" },
-    "3m":  { yInterval: "2m",  range: "2d" },
-    "5m":  { yInterval: "5m",  range: "5d" },
-    "15m": { yInterval: "15m", range: "5d" },
+    "1m":  { yInterval: "1m",  range: "1d"  },
+    "3m":  { yInterval: "2m",  range: "2d"  },
+    "5m":  { yInterval: "5m",  range: "5d"  },
+    "15m": { yInterval: "15m", range: "5d"  },
     "30m": { yInterval: "30m", range: "30d" },
     "1h":  { yInterval: "60m", range: "30d" },
-    "2h":  { yInterval: "60m", range: "60d" }, // aggregate after
-    "4h":  { yInterval: "60m", range: "60d" }, // aggregate after
-    "1d":  { yInterval: "1d",  range: "3y" },
-    "1w":  { yInterval: "1wk", range: "5y" },
+    "2h":  { yInterval: "60m", range: "60d" },
+    "4h":  { yInterval: "60m", range: "60d" },
+    "1d":  { yInterval: "1d",  range: "3y"  },
+    "1w":  { yInterval: "1wk", range: "5y"  },
   };
   return map[interval] ?? { yInterval: "60m", range: "30d" };
+}
+
+// Map our interval to stooq i= parameter
+function stooqParam(interval: string): { si: string; isIntraday: boolean } {
+  const map: Record<string, { si: string; isIntraday: boolean }> = {
+    "1m":  { si: "5", isIntraday: true  },
+    "3m":  { si: "5", isIntraday: true  },
+    "5m":  { si: "5", isIntraday: true  },
+    "15m": { si: "5", isIntraday: true  },
+    "30m": { si: "h", isIntraday: true  },
+    "1h":  { si: "h", isIntraday: true  },
+    "2h":  { si: "h", isIntraday: true  },
+    "4h":  { si: "h", isIntraday: true  },
+    "1d":  { si: "d", isIntraday: false },
+    "1w":  { si: "w", isIntraday: false },
+  };
+  return map[interval] ?? { si: "d", isIntraday: false };
+}
+
+async function fetchStooqCandles(stooqSym: string, interval: string, limit: number): Promise<Candle[]> {
+  const { si, isIntraday } = stooqParam(interval);
+  const url = `https://stooq.com/q/d/l/?s=${stooqSym}&i=${si}`;
+  const res = await fetch(url, {
+    signal: AbortSignal.timeout(12000),
+    headers: { "User-Agent": "Mozilla/5.0" },
+  });
+  if (!res.ok) throw new Error(`Stooq candles HTTP ${res.status}`);
+
+  const raw = await res.text();
+  const lines = raw
+    .replace(/\r/g, "")
+    .split("\n")
+    .map(l => l.trim())
+    .filter(l => l && !l.startsWith("Date") && !l.startsWith("Symbol") && !l.startsWith("No"));
+
+  const candles: Candle[] = [];
+  for (const line of lines) {
+    const p = line.split(",");
+    try {
+      if (isIntraday) {
+        // Format: Date,Time,Open,High,Low,Close,Volume
+        if (p.length < 7) continue;
+        const dateStr = p[0]!.trim();
+        const timeStr = p[1]!.trim();
+        const open  = parseFloat(p[2]!);
+        const high  = parseFloat(p[3]!);
+        const low   = parseFloat(p[4]!);
+        const close = parseFloat(p[5]!);
+        const vol   = parseFloat(p[6]!) || 0;
+        if (isNaN(close) || close <= 0) continue;
+        // Parse timestamp — stooq uses local time without TZ, treat as UTC
+        const ts = Math.floor(new Date(`${dateStr}T${timeStr}Z`).getTime() / 1000);
+        if (isNaN(ts)) continue;
+        candles.push({ time: ts, open, high, low, close, volume: vol });
+      } else {
+        // Format: Date,Open,High,Low,Close,Volume
+        if (p.length < 6) continue;
+        const dateStr = p[0]!.trim();
+        const open  = parseFloat(p[1]!);
+        const high  = parseFloat(p[2]!);
+        const low   = parseFloat(p[3]!);
+        const close = parseFloat(p[4]!);
+        const vol   = parseFloat(p[5]!) || 0;
+        if (isNaN(close) || close <= 0) continue;
+        const ts = Math.floor(new Date(`${dateStr}T00:00:00Z`).getTime() / 1000);
+        if (isNaN(ts)) continue;
+        candles.push({ time: ts, open, high, low, close, volume: vol });
+      }
+    } catch { continue; }
+  }
+
+  candles.sort((a, b) => a.time - b.time);
+
+  // Aggregate hourly stooq data into 4h/2h
+  if (interval === "4h" && si === "h") return aggregateNh(candles, 4).slice(-limit);
+  if (interval === "2h" && si === "h") return aggregateNh(candles, 2).slice(-limit);
+
+  return candles.slice(-limit);
 }
 
 async function fetchYahoo(symbol: string, interval: string, limit: number): Promise<Candle[]> {
@@ -87,14 +163,8 @@ async function fetchYahoo(symbol: string, interval: string, limit: number): Prom
     });
   }
 
-  // Aggregate 1h → 2h if needed
-  if (interval === "2h") {
-    return aggregateNh(candles, 2).slice(-limit);
-  }
-  // Aggregate 1h → 4h if needed
-  if (interval === "4h") {
-    return aggregateNh(candles, 4).slice(-limit);
-  }
+  if (interval === "2h") return aggregateNh(candles, 2).slice(-limit);
+  if (interval === "4h") return aggregateNh(candles, 4).slice(-limit);
   return candles.slice(-limit);
 }
 
@@ -126,12 +196,14 @@ export async function getCandles(symbol: string, interval: string, limit = 300):
 
   let candles: Candle[];
   try {
-    if (YAHOO_MAP[symbol]) {
+    if (STOOQ_METALS[symbol]) {
+      candles = await fetchStooqCandles(STOOQ_METALS[symbol], interval, limit);
+    } else if (YAHOO_MAP[symbol]) {
       candles = await fetchYahoo(symbol, interval, limit);
     } else {
       throw new Error(`Unknown symbol: ${symbol}`);
     }
-    // Sort by time ascending and deduplicate
+
     candles.sort((a, b) => a.time - b.time);
     const seen = new Set<number>();
     candles = candles.filter((c) => {
@@ -148,5 +220,5 @@ export async function getCandles(symbol: string, interval: string, limit = 300):
   }
 }
 
-export const SUPPORTED_SYMBOLS = Object.keys(YAHOO_MAP);
+export const SUPPORTED_SYMBOLS = [...Object.keys(YAHOO_MAP), ...Object.keys(STOOQ_METALS)];
 export const SUPPORTED_INTERVALS = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "1d", "1w"];

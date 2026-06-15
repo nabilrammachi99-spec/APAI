@@ -8,6 +8,8 @@ import TickerBar from "./TickerBar";
 import DeepAnalysis from "./DeepAnalysis";
 import LandingPage from "./LandingPage";
 import SignalAlert from "./SignalAlert";
+import PricingModal from "./PricingModal";
+import { getUserTier, setUserTier, type Tier } from "./lib/subscription";
 import { t } from "./i18n";
 import type { Lang } from "./i18n";
 
@@ -131,6 +133,9 @@ export default function App() {
   const [isMobile,    setIsMobile]    = useState(() => window.innerWidth <= 768);
 
   const [showDeep, setShowDeep] = useState(false);
+  const [tier, setTier] = useState<Tier>(() => getUserTier());
+  const [showPricing, setShowPricing] = useState(false);
+  const [tierBannerDismissed, setTierBannerDismissed] = useState(false);
 
   const [lang, setLang] = useState<Lang>(() => {
     return (localStorage.getItem("tradeai_lang") as Lang | null) ?? "en";
@@ -157,6 +162,11 @@ export default function App() {
     setUser(null);
     localStorage.removeItem("apai_entered");
     setEntered(false);
+  };
+
+  const handleTierChange = (t: Tier) => {
+    setUserTier(t);
+    setTier(t);
   };
 
   // Show landing page if not yet entered
@@ -363,7 +373,15 @@ export default function App() {
             setActiveTf(tf as TF);
             setShowSignals(false);
           }}
+          onUpgrade={() => { setShowSignals(false); setShowPricing(true); }}
         />
+        {showPricing && (
+          <PricingModal
+            currentTier={tier}
+            onClose={() => setShowPricing(false)}
+            onTierChange={handleTierChange}
+          />
+        )}
         {showAuth && (
           <AuthModal lang={lang} onClose={() => setShowAuth(false)} onSignIn={u => { setUser(u); setShowAuth(false); }} />
         )}
@@ -647,6 +665,14 @@ export default function App() {
         />
       )}
 
+      {showPricing && (
+        <PricingModal
+          currentTier={tier}
+          onClose={() => setShowPricing(false)}
+          onTierChange={handleTierChange}
+        />
+      )}
+
       <SignalAlert
         onSelect={(sym, tf) => {
           setSelected(sym);
@@ -656,6 +682,20 @@ export default function App() {
 
       {/* ── Ticker Bar ──────────────────────────────────────────────────── */}
       <TickerBar items={tickerItems} onSelect={handleSelectFromTicker} />
+
+      {/* ── Free plan banner ─────────────────────────────────────────────── */}
+      {tier === "free" && !tierBannerDismissed && (
+        <div className="tier-banner">
+          <span className="tier-banner-icon">🔒</span>
+          <span className="tier-banner-text">
+            You are on the <strong>Free plan</strong> — 3 symbols, 4H/1D only, delayed signals
+          </span>
+          <button className="tier-banner-upgrade" onClick={() => setShowPricing(true)}>
+            Upgrade Now
+          </button>
+          <button className="tier-banner-dismiss" onClick={() => setTierBannerDismissed(true)}>✕</button>
+        </div>
+      )}
 
       {/* ── Header ──────────────────────────────────────────────────────── */}
       <header className="t-header">
@@ -784,6 +824,7 @@ export default function App() {
                 setActiveTf(tf as TF);
                 setMobileTab("chart");
               }}
+              onUpgrade={() => { setMobileTab("chart"); setShowPricing(true); }}
             />
           )}
 
