@@ -85,6 +85,74 @@ async function fetchGoldApiPrice(sym: string): Promise<{ price: number | null; c
   }
 }
 
+// ── Fast single-symbol price endpoint (/api/price/:symbol) ───────────────────
+// Short cache: 1.5s crypto, 3s metals, 5s everything else
+const fastPriceCache = new Map<string, { price: number; changePct: number | null; ts: number }>();
+const FAST_TTL: Record<string, number> = {
+  BTCUSD: 1500, ETHUSD: 1500,
+  XAUUSD: 3000, XAGUSD: 3000,
+};
+const FAST_TTL_DEFAULT = 5000;
+
+router.get("/price/:symbol", async (req, res) => {
+  const { symbol } = req.params;
+  if (!SUPPORTED_SYMBOLS.includes(symbol)) {
+    res.status(400).json({ error: "Unknown symbol" });
+    return;
+  }
+
+  const now = Date.now();
+  const ttl = FAST_TTL[symbol] ?? FAST_TTL_DEFAULT;
+  const hit = fastPriceCache.get(symbol);
+  if (hit && now - hit.ts < ttl) {
+    res.json({ price: hit.price, changePct: hit.changePct });
+    return;
+  }
+
+  let price: number | null = null;
+  let changePct: number | null = null;
+
+  if (symbol === "BTCUSD" || symbol === "ETHUSD") {
+    const data = await fetchKrakenPrices();
+    if (data[symbol]) { price = data[symbol].price; changePct = data[symbol].changePct; }
+  } else if (symbol === "XAUUSD" || symbol === "XAGUSD") {
+    const goldSym = GOLD_API_METALS[symbol];
+    if (goldSym) {
+      const r = await fetchGoldApiPrice(goldSym);
+      price = r.price; changePct = r.changePct;
+    }
+  } else {
+    // Stocks/Forex: use existing full-prices cache (≤30s old) or fresh 1m candle
+    const fullCached = priceCache && now - priceCache.ts < 30_000
+      ? (priceCache.data as Record<string, { price: number | null; changePct: number | null }>)[symbol]
+      : null;
+    if (fullCached?.price) {
+      price = fullCached.price;
+      changePct = fullCached.changePct;
+    } else {
+      try {
+        const candles = await getCandles(symbol, "1m", 3);
+        if (candles.length > 0) price = candles[candles.length - 1].close;
+      } catch { /* silent */ }
+    }
+  }
+
+  if (price !== null) {
+    fastPriceCache.set(symbol, { price, changePct, ts: now });
+    res.json({ price, changePct });
+  } else {
+    // Fallback to last full-price cache
+    const fb = priceCache
+      ? (priceCache.data as Record<string, { price: number | null; changePct: number | null }>)[symbol]
+      : null;
+    if (fb?.price) {
+      res.json({ price: fb.price, changePct: fb.changePct });
+    } else {
+      res.status(503).json({ error: "Price unavailable" });
+    }
+  }
+});
+
 router.get("/prices", async (_req, res) => {
   if (priceCache && Date.now() - priceCache.ts < CACHE_MS) {
     res.json(priceCache.data);

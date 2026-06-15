@@ -208,7 +208,7 @@ export default function App() {
     return () => window.clearInterval(id);
   }, []);
 
-  // ── Tick simulation (280ms) ────────────────────────────────────────────────
+  // ── Tick simulation (120ms) — smooth TradingView-style movement ──────────
   useEffect(() => {
     const id = window.setInterval(() => {
       setInstruments(prev => {
@@ -225,7 +225,7 @@ export default function App() {
         }
         return changed ? next : prev;
       });
-    }, 280);
+    }, 120);
     return () => window.clearInterval(id);
   }, []);
 
@@ -238,7 +238,7 @@ export default function App() {
     }, 800);
   }, []);
 
-  // ── Live prices from backend (every 10s) ──────────────────────────────────
+  // ── Live prices from backend (every 10s) — all symbols for market watch ───
   useEffect(() => {
     let alive = true;
     async function fetchPrices() {
@@ -266,6 +266,36 @@ export default function App() {
     return () => { alive = false; window.clearInterval(id); };
   }, [triggerFlash]);
 
+  // ── Fast price feed for selected symbol (tick-by-tick like TradingView) ───
+  // Crypto: 1.5s · Metals: 3s · Stocks/Forex: 5s
+  useEffect(() => {
+    let alive = true;
+    async function fetchFastPrice() {
+      if (!alive) return;
+      try {
+        const res = await fetch(`/api/price/${selected}`);
+        if (!res.ok) return;
+        const data: { price: number; changePct: number | null } = await res.json();
+        if (!data.price) return;
+        const oldReal = realPrices.current[selected];
+        realPrices.current[selected] = data.price;
+        const dir: Flash = oldReal != null && data.price !== oldReal
+          ? data.price > oldReal ? "up" : "down" : null;
+        if (dir) triggerFlash(selected, dir);
+        setInstruments(prev => ({
+          ...prev,
+          [selected]: { ...prev[selected], price: data.price, changePct: data.changePct ?? prev[selected].changePct },
+        }));
+      } catch { /* silent */ }
+    }
+    fetchFastPrice();
+    const isCrypto = selected === "BTCUSD" || selected === "ETHUSD";
+    const isMetals = selected === "XAUUSD" || selected === "XAGUSD";
+    const ms = isCrypto ? 1500 : isMetals ? 3000 : 5000;
+    const id = window.setInterval(fetchFastPrice, ms);
+    return () => { alive = false; window.clearInterval(id); };
+  }, [selected, triggerFlash]);
+
   // ── Candle data ────────────────────────────────────────────────────────────
   useEffect(() => {
     let alive = true;
@@ -277,7 +307,7 @@ export default function App() {
       const ctrl = new AbortController();
       candleAbort.current = ctrl;
       try {
-        const res = await fetch(`/api/candles/${selected}/${activeTf}?limit=300`, { signal: ctrl.signal });
+        const res = await fetch(`/api/candles/${selected}/${activeTf}?limit=1000`, { signal: ctrl.signal });
         if (!res.ok) throw new Error("fetch failed");
         const data: Candle[] = await res.json();
         if (alive) { setCandles(data); setLoading(false); }

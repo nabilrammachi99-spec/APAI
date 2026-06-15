@@ -68,18 +68,18 @@ async function fetchSpotPrice(goldApiSym: string): Promise<number | null> {
 
 function yahooParams(interval: string): { yInterval: string; range: string } {
   const map: Record<string, { yInterval: string; range: string }> = {
-    "1m":  { yInterval: "1m",  range: "1d"  },
-    "3m":  { yInterval: "2m",  range: "2d"  },
-    "5m":  { yInterval: "5m",  range: "5d"  },
-    "15m": { yInterval: "15m", range: "5d"  },
-    "30m": { yInterval: "30m", range: "30d" },
-    "1h":  { yInterval: "60m", range: "30d" },
-    "2h":  { yInterval: "60m", range: "60d" },
-    "4h":  { yInterval: "60m", range: "60d" },
-    "1d":  { yInterval: "1d",  range: "3y"  },
-    "1w":  { yInterval: "1wk", range: "5y"  },
+    "1m":  { yInterval: "1m",  range: "7d"   },  // Yahoo max for 1m
+    "3m":  { yInterval: "2m",  range: "60d"  },  // Yahoo max for 2m
+    "5m":  { yInterval: "5m",  range: "60d"  },  // Yahoo max for 5m
+    "15m": { yInterval: "15m", range: "60d"  },  // Yahoo max for 15m
+    "30m": { yInterval: "30m", range: "60d"  },  // Yahoo max for 30m
+    "1h":  { yInterval: "60m", range: "730d" },  // Yahoo max for 60m (~2 years)
+    "2h":  { yInterval: "60m", range: "730d" },  // aggregated from 60m
+    "4h":  { yInterval: "60m", range: "730d" },  // aggregated from 60m
+    "1d":  { yInterval: "1d",  range: "10y"  },  // ~2500 daily candles
+    "1w":  { yInterval: "1wk", range: "10y"  },  // ~520 weekly candles
   };
-  return map[interval] ?? { yInterval: "60m", range: "30d" };
+  return map[interval] ?? { yInterval: "60m", range: "730d" };
 }
 
 type YahooChartResponse = {
@@ -128,23 +128,23 @@ async function fetchYahooRaw(yahoSym: string, interval: string): Promise<Candle[
   return candles;
 }
 
-async function fetchYahoo(symbol: string, interval: string, limit: number): Promise<Candle[]> {
+async function fetchYahoo(symbol: string, interval: string): Promise<Candle[]> {
   const yahoSym = YAHOO_MAP[symbol];
   let candles = await fetchYahooRaw(yahoSym, interval);
   if (interval === "2h") candles = aggregateNh(candles, 2);
   if (interval === "4h") candles = aggregateNh(candles, 4);
-  return candles.slice(-limit);
+  return candles; // caller applies slice(-limit) after caching ALL candles
 }
 
-async function fetchMetalsCandles(symbol: string, interval: string, limit: number): Promise<Candle[]> {
+async function fetchMetalsCandles(symbol: string, interval: string): Promise<Candle[]> {
   const yahoSym = METALS_YAHOO[symbol];
   let candles = await fetchYahooRaw(yahoSym, interval);
   if (interval === "2h") candles = aggregateNh(candles, 2);
   if (interval === "4h") candles = aggregateNh(candles, 4);
-  candles = candles.slice(-limit);
 
   // Normalize candle price levels to spot using gold-api.com offset.
   // This corrects the ~$15-20 futures basis so chart levels match real spot price.
+  // Normalize the full dataset before caching so any limit slice is consistent.
   const spotSym = METALS_SPOT_SYM[symbol];
   if (spotSym && candles.length > 0) {
     const spotPrice = await fetchSpotPrice(spotSym);
@@ -164,7 +164,7 @@ async function fetchMetalsCandles(symbol: string, interval: string, limit: numbe
     }
   }
 
-  return candles;
+  return candles; // caller applies slice(-limit) after caching ALL candles
 }
 
 function aggregateNh(candles: Candle[], n: number): Candle[] {
@@ -196,9 +196,9 @@ export async function getCandles(symbol: string, interval: string, limit = 300):
   let candles: Candle[];
   try {
     if (METALS_YAHOO[symbol]) {
-      candles = await fetchMetalsCandles(symbol, interval, limit);
+      candles = await fetchMetalsCandles(symbol, interval);
     } else if (YAHOO_MAP[symbol]) {
-      candles = await fetchYahoo(symbol, interval, limit);
+      candles = await fetchYahoo(symbol, interval);
     } else {
       throw new Error(`Unknown symbol: ${symbol}`);
     }
