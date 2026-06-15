@@ -6,18 +6,17 @@ const router = Router();
 let priceCache: { data: unknown; ts: number } | null = null;
 const CACHE_MS = 8_000;
 
-// Metals that have accurate spot prices on stooq.com (GC=F is futures, not spot)
-const STOOQ_SPOT: Record<string, string> = {
-  XAUUSD: "xauusd",
-  XAGUSD: "xagusd",
-};
-
 // Crypto: Kraken public API (not geo-blocked, real-time prices)
-// Maps our symbol → Kraken pair name → Kraken response key
 const KRAKEN_CRYPTO: { sym: string; pair: string; resultKey: string }[] = [
   { sym: "BTCUSD", pair: "XBTUSD",  resultKey: "XXBTZUSD" },
   { sym: "ETHUSD", pair: "ETHUSD",  resultKey: "XETHZUSD" },
 ];
+
+// Metals: gold-api.com gives accurate spot price (stooq blocked, GC=F is futures)
+const GOLD_API_METALS: Record<string, string> = {
+  XAUUSD: "XAU",
+  XAGUSD: "XAG",
+};
 
 async function fetchKrakenPrices(): Promise<Record<string, { price: number | null; changePct: number | null }>> {
   try {
@@ -44,31 +43,43 @@ async function fetchKrakenPrices(): Promise<Record<string, { price: number | nul
   }
 }
 
-async function fetchStooqPrice(sym: string): Promise<{ price: number | null; changePct: number | null }> {
+// Yahoo daily-close for metals changePct (GC=F / SI=F — direction is accurate)
+const METALS_YAHOO_PCT: Record<string, string> = { XAU: "GC=F", XAG: "SI=F" };
+
+async function fetchGoldApiPrice(sym: string): Promise<{ price: number | null; changePct: number | null }> {
   try {
-    const res = await fetch(
-      `https://stooq.com/q/l/?s=${sym}&f=sd2t2ohlcv&e=csv`,
-      { signal: AbortSignal.timeout(6000), headers: { "User-Agent": "Mozilla/5.0" } }
-    );
-    if (!res.ok) return { price: null, changePct: null };
-    // Strip all \r first, then split — handles both CRLF and LF
-    const lines = (await res.text())
-      .replace(/\r/g, "")
-      .split("\n")
-      .map(l => l.trim())
-      .filter(l => l && !l.startsWith("Symbol") && !l.startsWith("Data"));
-    // Parse from the LAST non-empty data line (most recent)
-    for (let i = lines.length - 1; i >= 0; i--) {
-      const v = lines[i].split(",");
-      if (v.length < 7) continue;
-      const close = parseFloat(v[6]);  // Close at index 6
-      const open  = parseFloat(v[3]);  // Open  at index 3
-      if (!isNaN(close) && close > 0) {
-        const changePct = !isNaN(open) && open > 0 ? ((close - open) / open) * 100 : null;
-        return { price: close, changePct };
+    const [spotRes, dailyRes] = await Promise.allSettled([
+      fetch(`https://api.gold-api.com/price/${sym}`, {
+        signal: AbortSignal.timeout(6000),
+        headers: { "User-Agent": "Mozilla/5.0" },
+      }),
+      fetch(
+        `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(METALS_YAHOO_PCT[sym] ?? "GC=F")}?range=5d&interval=1d`,
+        { signal: AbortSignal.timeout(6000), headers: { "User-Agent": "Mozilla/5.0" } }
+      ),
+    ]);
+
+    let price: number | null = null;
+    if (spotRes.status === "fulfilled" && spotRes.value.ok) {
+      const data = await spotRes.value.json() as { price?: number };
+      if (data.price && !isNaN(data.price) && data.price > 0) price = data.price;
+    }
+    if (!price) return { price: null, changePct: null };
+
+    // Compute changePct from yesterday's futures close (directionally correct)
+    let changePct: number | null = null;
+    if (dailyRes.status === "fulfilled" && dailyRes.value.ok) {
+      const json = await dailyRes.value.json() as {
+        chart: { result: Array<{ indicators: { quote: Array<{ close: number[] }> } }> | null }
+      };
+      const closes = json.chart.result?.[0]?.indicators?.quote?.[0]?.close?.filter(v => v != null) ?? [];
+      if (closes.length >= 2) {
+        const prev = closes[closes.length - 2];
+        if (prev > 0) changePct = ((price - prev) / prev) * 100;
       }
     }
-    return { price: null, changePct: null };
+
+    return { price, changePct };
   } catch {
     return { price: null, changePct: null };
   }
@@ -80,23 +91,22 @@ router.get("/prices", async (_req, res) => {
     return;
   }
 
-  // Fetch Kraken crypto prices in one batch call (faster & more real-time)
   const krakenData = await fetchKrakenPrices();
 
   const results = await Promise.allSettled(
     SUPPORTED_SYMBOLS.map(async (symbol) => {
-      // Crypto: use Kraken real-time prices (more accurate than Yahoo Finance)
+      // Crypto: Kraken real-time
       if (krakenData[symbol]) {
         return { symbol, ...krakenData[symbol] };
       }
 
-      // Metals: use stooq.com for accurate spot price
-      if (STOOQ_SPOT[symbol]) {
-        const { price, changePct } = await fetchStooqPrice(STOOQ_SPOT[symbol]);
+      // Metals: gold-api.com accurate spot price
+      if (GOLD_API_METALS[symbol]) {
+        const { price, changePct } = await fetchGoldApiPrice(GOLD_API_METALS[symbol]);
         return { symbol, price, changePct };
       }
 
-      // All others: use 1m candles for live price, 1d for daily change%
+      // All others: Yahoo Finance candles
       const [minuteCandles, dailyCandles] = await Promise.allSettled([
         getCandles(symbol, "1m", 5),
         getCandles(symbol, "1d", 2),

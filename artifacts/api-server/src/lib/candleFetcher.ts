@@ -14,7 +14,7 @@ function cacheTTL(interval: string): number {
   return map[interval] ?? 60_000;
 }
 
-// Yahoo Finance symbol mapping (crypto + forex + stocks/indices)
+// Yahoo Finance symbol mapping
 const YAHOO_MAP: Record<string, string> = {
   BTCUSD: "BTC-USD",
   ETHUSD: "ETH-USD",
@@ -31,17 +31,40 @@ const YAHOO_MAP: Record<string, string> = {
   QQQ: "QQQ",
 };
 
-// Metals: stooq spot for daily/weekly only (intraday stooq data is unreliable for spot metals)
-// For intraday, fall back to Yahoo GC=F / SI=F futures (close enough for technical analysis)
-const STOOQ_METALS: Record<string, string> = {
-  XAUUSD: "xauusd",
-  XAGUSD: "xagusd",
-};
-const YAHOO_METALS_INTRADAY: Record<string, string> = {
+// Metals: use Yahoo Finance futures for candles (most reliable intraday source).
+// We normalize candle price levels to spot using gold-api.com offset.
+const METALS_YAHOO: Record<string, string> = {
   XAUUSD: "GC=F",
   XAGUSD: "SI=F",
 };
-const STOOQ_DAILY_ONLY = new Set(["1d", "1w"]);
+
+// gold-api.com symbols for spot price offset normalization
+const METALS_SPOT_SYM: Record<string, string> = {
+  XAUUSD: "XAU",
+  XAGUSD: "XAG",
+};
+
+// Spot price cache (30s TTL — used only for candle normalization)
+const spotCache = new Map<string, { price: number; ts: number }>();
+const SPOT_CACHE_TTL = 30_000;
+
+async function fetchSpotPrice(goldApiSym: string): Promise<number | null> {
+  const cached = spotCache.get(goldApiSym);
+  if (cached && Date.now() - cached.ts < SPOT_CACHE_TTL) return cached.price;
+  try {
+    const res = await fetch(`https://api.gold-api.com/price/${goldApiSym}`, {
+      signal: AbortSignal.timeout(5000),
+      headers: { "User-Agent": "Mozilla/5.0" },
+    });
+    if (!res.ok) return null;
+    const data = await res.json() as { price?: number };
+    if (!data.price || isNaN(data.price) || data.price <= 0) return null;
+    spotCache.set(goldApiSym, { price: data.price, ts: Date.now() });
+    return data.price;
+  } catch {
+    return null;
+  }
+}
 
 function yahooParams(interval: string): { yInterval: string; range: string } {
   const map: Record<string, { yInterval: string; range: string }> = {
@@ -59,101 +82,35 @@ function yahooParams(interval: string): { yInterval: string; range: string } {
   return map[interval] ?? { yInterval: "60m", range: "30d" };
 }
 
-// Map our interval to stooq i= parameter
-function stooqParam(interval: string): { si: string; isIntraday: boolean } {
-  const map: Record<string, { si: string; isIntraday: boolean }> = {
-    "1m":  { si: "5", isIntraday: true  },
-    "3m":  { si: "5", isIntraday: true  },
-    "5m":  { si: "5", isIntraday: true  },
-    "15m": { si: "5", isIntraday: true  },
-    "30m": { si: "h", isIntraday: true  },
-    "1h":  { si: "h", isIntraday: true  },
-    "2h":  { si: "h", isIntraday: true  },
-    "4h":  { si: "h", isIntraday: true  },
-    "1d":  { si: "d", isIntraday: false },
-    "1w":  { si: "w", isIntraday: false },
+type YahooChartResponse = {
+  chart: {
+    result: Array<{
+      timestamp: number[];
+      indicators: {
+        quote: Array<{
+          open: number[];
+          high: number[];
+          low: number[];
+          close: number[];
+          volume: number[];
+        }>;
+      };
+    }> | null;
+    error: unknown;
   };
-  return map[interval] ?? { si: "d", isIntraday: false };
-}
+};
 
-async function fetchStooqCandles(stooqSym: string, interval: string, limit: number): Promise<Candle[]> {
-  const { si, isIntraday } = stooqParam(interval);
-  const url = `https://stooq.com/q/d/l/?s=${stooqSym}&i=${si}`;
-  const res = await fetch(url, {
-    signal: AbortSignal.timeout(12000),
-    headers: { "User-Agent": "Mozilla/5.0" },
-  });
-  if (!res.ok) throw new Error(`Stooq candles HTTP ${res.status}`);
-
-  const raw = await res.text();
-  const lines = raw
-    .replace(/\r/g, "")
-    .split("\n")
-    .map(l => l.trim())
-    .filter(l => l && !l.startsWith("Date") && !l.startsWith("Symbol") && !l.startsWith("No"));
-
-  const candles: Candle[] = [];
-  for (const line of lines) {
-    const p = line.split(",");
-    try {
-      if (isIntraday) {
-        // Format: Date,Time,Open,High,Low,Close,Volume
-        if (p.length < 7) continue;
-        const dateStr = p[0]!.trim();
-        const timeStr = p[1]!.trim();
-        const open  = parseFloat(p[2]!);
-        const high  = parseFloat(p[3]!);
-        const low   = parseFloat(p[4]!);
-        const close = parseFloat(p[5]!);
-        const vol   = parseFloat(p[6]!) || 0;
-        if (isNaN(close) || close <= 0) continue;
-        // Parse timestamp — stooq uses local time without TZ, treat as UTC
-        const ts = Math.floor(new Date(`${dateStr}T${timeStr}Z`).getTime() / 1000);
-        if (isNaN(ts)) continue;
-        candles.push({ time: ts, open, high, low, close, volume: vol });
-      } else {
-        // Format: Date,Open,High,Low,Close,Volume
-        if (p.length < 6) continue;
-        const dateStr = p[0]!.trim();
-        const open  = parseFloat(p[1]!);
-        const high  = parseFloat(p[2]!);
-        const low   = parseFloat(p[3]!);
-        const close = parseFloat(p[4]!);
-        const vol   = parseFloat(p[5]!) || 0;
-        if (isNaN(close) || close <= 0) continue;
-        const ts = Math.floor(new Date(`${dateStr}T00:00:00Z`).getTime() / 1000);
-        if (isNaN(ts)) continue;
-        candles.push({ time: ts, open, high, low, close, volume: vol });
-      }
-    } catch { continue; }
-  }
-
-  candles.sort((a, b) => a.time - b.time);
-
-  // Aggregate hourly stooq data into 4h/2h
-  if (interval === "4h" && si === "h") return aggregateNh(candles, 4).slice(-limit);
-  if (interval === "2h" && si === "h") return aggregateNh(candles, 2).slice(-limit);
-
-  return candles.slice(-limit);
-}
-
-async function fetchYahoo(symbol: string, interval: string, limit: number): Promise<Candle[]> {
-  const yahooSym = YAHOO_MAP[symbol];
+async function fetchYahooRaw(yahoSym: string, interval: string): Promise<Candle[]> {
   const { yInterval, range } = yahooParams(interval);
-  const url = `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSym)}?range=${range}&interval=${yInterval}&includePrePost=false`;
+  const url = `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahoSym)}?range=${range}&interval=${yInterval}&includePrePost=false`;
   const res = await fetch(url, {
     signal: AbortSignal.timeout(10000),
     headers: { "User-Agent": "Mozilla/5.0" },
   });
-  if (!res.ok) throw new Error(`Yahoo ${res.status}`);
-  const json = await res.json() as {
-    chart: { result: Array<{
-      timestamp: number[];
-      indicators: { quote: Array<{ open: number[]; high: number[]; low: number[]; close: number[]; volume: number[] }> };
-    }> | null; error: unknown };
-  };
+  if (!res.ok) throw new Error(`Yahoo ${res.status} for ${yahoSym}`);
+  const json = await res.json() as YahooChartResponse;
   const result = json.chart.result?.[0];
-  if (!result) throw new Error("Yahoo: no result");
+  if (!result) throw new Error(`Yahoo: no result for ${yahoSym}`);
   const { timestamp, indicators } = result;
   const q = indicators.quote[0];
   const candles: Candle[] = [];
@@ -168,10 +125,46 @@ async function fetchYahoo(symbol: string, interval: string, limit: number): Prom
       volume: q.volume[i] ?? 0,
     });
   }
+  return candles;
+}
 
-  if (interval === "2h") return aggregateNh(candles, 2).slice(-limit);
-  if (interval === "4h") return aggregateNh(candles, 4).slice(-limit);
+async function fetchYahoo(symbol: string, interval: string, limit: number): Promise<Candle[]> {
+  const yahoSym = YAHOO_MAP[symbol];
+  let candles = await fetchYahooRaw(yahoSym, interval);
+  if (interval === "2h") candles = aggregateNh(candles, 2);
+  if (interval === "4h") candles = aggregateNh(candles, 4);
   return candles.slice(-limit);
+}
+
+async function fetchMetalsCandles(symbol: string, interval: string, limit: number): Promise<Candle[]> {
+  const yahoSym = METALS_YAHOO[symbol];
+  let candles = await fetchYahooRaw(yahoSym, interval);
+  if (interval === "2h") candles = aggregateNh(candles, 2);
+  if (interval === "4h") candles = aggregateNh(candles, 4);
+  candles = candles.slice(-limit);
+
+  // Normalize candle price levels to spot using gold-api.com offset.
+  // This corrects the ~$15-20 futures basis so chart levels match real spot price.
+  const spotSym = METALS_SPOT_SYM[symbol];
+  if (spotSym && candles.length > 0) {
+    const spotPrice = await fetchSpotPrice(spotSym);
+    if (spotPrice !== null) {
+      const lastClose = candles[candles.length - 1].close;
+      const offset = spotPrice - lastClose;
+      // Safety: only normalize if offset is within 3% of price (avoids runaway adjustments)
+      if (Math.abs(offset) < lastClose * 0.03) {
+        candles = candles.map(c => ({
+          ...c,
+          open:  c.open  + offset,
+          high:  c.high  + offset,
+          low:   c.low   + offset,
+          close: c.close + offset,
+        }));
+      }
+    }
+  }
+
+  return candles;
 }
 
 function aggregateNh(candles: Candle[], n: number): Candle[] {
@@ -183,8 +176,8 @@ function aggregateNh(candles: Candle[], n: number): Candle[] {
     grouped.push({
       time: group[0].time,
       open: group[0].open,
-      high: Math.max(...group.map((c) => c.high)),
-      low: Math.min(...group.map((c) => c.low)),
+      high: Math.max(...group.map(c => c.high)),
+      low:  Math.min(...group.map(c => c.low)),
       close: group[group.length - 1].close,
       volume: group.reduce((s, c) => s + c.volume, 0),
     });
@@ -202,31 +195,8 @@ export async function getCandles(symbol: string, interval: string, limit = 300):
 
   let candles: Candle[];
   try {
-    if (STOOQ_METALS[symbol]) {
-      if (STOOQ_DAILY_ONLY.has(interval)) {
-        // Daily/weekly: use stooq spot — accurate prices
-        candles = await fetchStooqCandles(STOOQ_METALS[symbol], interval, limit);
-      } else {
-        // Intraday: stooq spot doesn't provide reliable minute/hour data — use Yahoo futures
-        const yahooSym = YAHOO_METALS_INTRADAY[symbol] ?? "GC=F";
-        const { yInterval, range } = yahooParams(interval);
-        const url = `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSym)}?range=${range}&interval=${yInterval}&includePrePost=false`;
-        const res = await fetch(url, { signal: AbortSignal.timeout(10000), headers: { "User-Agent": "Mozilla/5.0" } });
-        if (!res.ok) throw new Error(`Yahoo metals intraday ${res.status}`);
-        const json = await res.json() as { chart: { result: Array<{ timestamp: number[]; indicators: { quote: Array<{ open: number[]; high: number[]; low: number[]; close: number[]; volume: number[] }> } }> | null } };
-        const result = json.chart.result?.[0];
-        if (!result) throw new Error("Yahoo metals: no result");
-        const { timestamp, indicators } = result;
-        const q = indicators.quote[0];
-        candles = [];
-        for (let i = 0; i < timestamp.length; i++) {
-          if (q.open[i] == null || q.close[i] == null) continue;
-          candles.push({ time: timestamp[i], open: q.open[i], high: q.high[i], low: q.low[i], close: q.close[i], volume: q.volume[i] ?? 0 });
-        }
-        if (interval === "4h") candles = aggregateNh(candles, 4).slice(-limit);
-        else if (interval === "2h") candles = aggregateNh(candles, 2).slice(-limit);
-        else candles = candles.slice(-limit);
-      }
+    if (METALS_YAHOO[symbol]) {
+      candles = await fetchMetalsCandles(symbol, interval, limit);
     } else if (YAHOO_MAP[symbol]) {
       candles = await fetchYahoo(symbol, interval, limit);
     } else {
@@ -235,7 +205,7 @@ export async function getCandles(symbol: string, interval: string, limit = 300):
 
     candles.sort((a, b) => a.time - b.time);
     const seen = new Set<number>();
-    candles = candles.filter((c) => {
+    candles = candles.filter(c => {
       if (seen.has(c.time)) return false;
       seen.add(c.time);
       return true;
@@ -249,5 +219,5 @@ export async function getCandles(symbol: string, interval: string, limit = 300):
   }
 }
 
-export const SUPPORTED_SYMBOLS = [...Object.keys(YAHOO_MAP), ...Object.keys(STOOQ_METALS)];
+export const SUPPORTED_SYMBOLS = [...Object.keys(YAHOO_MAP), ...Object.keys(METALS_YAHOO)];
 export const SUPPORTED_INTERVALS = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "1d", "1w"];
