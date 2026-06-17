@@ -9,7 +9,7 @@ import DeepAnalysis from "./DeepAnalysis";
 import LandingPage from "./LandingPage";
 import SignalAlert from "./SignalAlert";
 import PricingModal from "./PricingModal";
-import { getUserTier, setUserTier, type Tier } from "./lib/subscription";
+import { getUserTier, setUserTier, syncSubscriptionFromApi, type Tier } from "./lib/subscription";
 import { t } from "./i18n";
 import type { Lang } from "./i18n";
 import { useChartAgent } from "./hooks/useChartAgent";
@@ -138,6 +138,7 @@ export default function App() {
   const [tier, setTier] = useState<Tier>(() => getUserTier());
   const [showPricing, setShowPricing] = useState(false);
   const [tierBannerDismissed, setTierBannerDismissed] = useState(false);
+  const [paymentBanner, setPaymentBanner] = useState<"success" | "cancel" | null>(null);
 
   const [lang, setLang] = useState<Lang>(() => {
     return (localStorage.getItem("tradeai_lang") as Lang | null) ?? "en";
@@ -192,6 +193,26 @@ export default function App() {
     window.addEventListener("resize", handler);
     return () => window.removeEventListener("resize", handler);
   }, []);
+
+  // ── Stripe: handle payment return + sync subscription ─────────────────────
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const payment = params.get("payment");
+    if (payment === "success") {
+      setPaymentBanner("success");
+      window.history.replaceState({}, "", window.location.pathname);
+    } else if (payment === "cancel") {
+      setPaymentBanner("cancel");
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!user?.email) return;
+    syncSubscriptionFromApi(user.email).then(newTier => {
+      setTier(newTier);
+    });
+  }, [user?.email]);
 
   // ── Clock ──────────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -416,6 +437,7 @@ export default function App() {
             currentTier={tier}
             onClose={() => setShowPricing(false)}
             onTierChange={handleTierChange}
+            email={user?.email}
           />
         )}
         {showAuth && (
@@ -727,7 +749,17 @@ export default function App() {
           currentTier={tier}
           onClose={() => setShowPricing(false)}
           onTierChange={handleTierChange}
+          email={user?.email}
         />
+      )}
+
+      {paymentBanner && (
+        <div className={`payment-banner payment-banner-${paymentBanner}`}>
+          {paymentBanner === "success"
+            ? "✓ Payment successful! Your subscription is now active."
+            : "Payment cancelled — you can subscribe anytime."}
+          <button className="payment-banner-close" onClick={() => setPaymentBanner(null)}>✕</button>
+        </div>
       )}
 
       <SignalAlert

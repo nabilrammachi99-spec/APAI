@@ -1,0 +1,41 @@
+Mon application existe déjà et fonctionne. J'ai une section "Abonnement" mais elle n'est PAS connectée à un vrai système de paiement — actuellement n'importe qui peut "s'abonner" sans payer. Je veux intégrer un système d'abonnement mensuel payant complet avec Stripe.
+
+ÉTAPE 0 — Analyse avant de coder :
+Avant de modifier quoi que ce soit, analyse le projet existant : détecte le langage/framework backend, la structure de la base de données, le système d'authentification actuel, et la page/section "Abonnement" existante. Explique-moi ce que tu as trouvé avant de commencer.
+
+ÉTAPE 1 — Installation et configuration Stripe :
+Installe le SDK Stripe officiel adapté au langage du projet. Crée un fichier de configuration centralisé pour Stripe.
+
+ÉTAPE 2 — Base de données :
+Ajoute ces champs à la table utilisateurs (ou crée une table liée) : stripe_customer_id, stripe_subscription_id, subscription_status (valeurs possibles : active, past_due, canceled, incomplete, none), current_period_end (date).
+
+ÉTAPE 3 — Création de la session de paiement :
+Crée un endpoint backend qui génère une Stripe Checkout Session en mode "subscription" pour un abonnement mensuel récurrent. Le prix doit être configurable via une variable d'environnement (STRIPE_PRICE_ID). Redirige l'utilisateur vers cette session quand il clique sur "S'abonner".
+
+ÉTAPE 4 — Pages de retour :
+Crée une page de succès après paiement et une page d'annulation si l'utilisateur abandonne le paiement.
+
+ÉTAPE 5 — Webhook Stripe (TRÈS IMPORTANT) :
+Crée un endpoint webhook qui écoute les événements suivants et met à jour la base de données en conséquence :
+- checkout.session.completed → enregistre stripe_customer_id et stripe_subscription_id, met subscription_status = active
+- customer.subscription.updated → met à jour subscription_status et current_period_end
+- customer.subscription.deleted → met subscription_status = canceled
+- invoice.payment_failed → met subscription_status = past_due
+Vérifie bien la signature du webhook avec STRIPE_WEBHOOK_SECRET pour la sécurité.
+
+ÉTAPE 6 — Restriction d'accès :
+Crée un middleware ou une fonction de vérification qui bloque l'accès aux fonctionnalités premium si subscription_status n'est pas "active". Applique-le aux routes/pages concernées.
+
+ÉTAPE 7 — Gestion de l'abonnement par l'utilisateur :
+Ajoute un bouton "Gérer mon abonnement" qui redirige vers le Stripe Customer Portal, pour que l'utilisateur puisse annuler ou changer sa carte lui-même sans passer par moi.
+
+ÉTAPE 8 — Variables d'environnement (Secrets Replit) :
+Liste-moi EXACTEMENT quelles clés je dois ajouter dans l'onglet "Secrets" de Replit (STRIPE_SECRET_KEY, STRIPE_PUBLISHABLE_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_ID), et explique-moi précisément où les trouver dans le Dashboard Stripe pour chacune.
+
+ÉTAPE 9 — Configuration finale et test :
+Explique-moi étape par étape comment : créer le produit et le prix récurrent dans le Dashboard Stripe (mode test), configurer l'URL du webhook dans Stripe pointant vers mon domaine Replit, et tester le flow complet avec une carte de test (4242 4242 4242 4242) avant de penser au mode live.
+
+ÉTAPE 10 — Résumé final :
+À la fin, donne-moi un résumé complet de tous les fichiers créés/modifiés, et la liste des actions manuelles qu'il me reste à faire de mon côté (côté Stripe Dashboard, pas dans le code).
+
+Procède étape par étape, teste chaque partie, et préviens-moi si une information ou une décision de mon côté est nécessaire avant de continuer.

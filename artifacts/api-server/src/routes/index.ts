@@ -10,6 +10,7 @@ import deepAnalysisRouter from "./deep-analysis.js";
 import authRouter from "./auth.js";
 import agentRouter from "./agent.js";
 import chartAgentRouter from "./chart-agent.js";
+import stripeRouter from "./stripe.js";
 
 const router: IRouter = Router();
 router.use(healthRouter);
@@ -23,5 +24,6 @@ router.use(deepAnalysisRouter);
 router.use(authRouter);
 router.use("/agent", agentRouter);
 router.use(chartAgentRouter);
+router.use(stripeRouter);
 
 export default router;

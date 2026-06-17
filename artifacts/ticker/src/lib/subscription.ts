@@ -19,6 +19,62 @@ export function setUserTier(tier: Tier) {
   localStorage.setItem("apai_user_tier", tier);
 }
 
+/**
+ * Fetches real subscription status from the API and updates localStorage.
+ * Returns the resolved tier.
+ */
+export async function syncSubscriptionFromApi(email: string): Promise<Tier> {
+  try {
+    const res = await fetch(`/api/stripe/subscription?email=${encodeURIComponent(email)}`);
+    if (!res.ok) return getUserTier();
+    const data = await res.json() as { tier?: string; status?: string };
+    const tier = (data.tier as Tier | undefined) ?? "free";
+    setUserTier(tier);
+    return tier;
+  } catch {
+    return getUserTier();
+  }
+}
+
+/**
+ * Starts a Stripe Checkout session for the given email + priceId.
+ * Redirects the browser to Stripe's hosted checkout page.
+ */
+export async function startCheckout(email: string, priceId: string): Promise<void> {
+  const res = await fetch('/api/stripe/checkout', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, priceId }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({})) as { error?: string };
+    throw new Error(err.error ?? 'Checkout failed');
+  }
+  const data = await res.json() as { url?: string };
+  if (data.url) {
+    window.location.href = data.url;
+  }
+}
+
+/**
+ * Opens Stripe Customer Portal for the given email.
+ */
+export async function openCustomerPortal(email: string): Promise<void> {
+  const res = await fetch('/api/stripe/portal', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({})) as { error?: string };
+    throw new Error(err.error ?? 'Portal unavailable');
+  }
+  const data = await res.json() as { url?: string };
+  if (data.url) {
+    window.location.href = data.url;
+  }
+}
+
 export function canAccessSymbol(symbol: string, tier: Tier): boolean {
   if (tier === "pro" || tier === "premium") return true;
   return FREE_SYMBOLS.includes(symbol);
