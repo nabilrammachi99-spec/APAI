@@ -11,6 +11,8 @@ import authRouter from "./auth.js";
 import agentRouter from "./agent.js";
 import chartAgentRouter from "./chart-agent.js";
 import stripeRouter from "./stripe.js";
+import configRouter from "./config.js";
+import paymentIntentRouter from "./payment-intent.js";
 
 const router: IRouter = Router();
 router.use(healthRouter);
@@ -25,5 +27,7 @@ router.use(authRouter);
 router.use("/agent", agentRouter);
 router.use(chartAgentRouter);
 router.use(stripeRouter);
+router.use(configRouter);
+router.use(paymentIntentRouter);
 
 export default router;
