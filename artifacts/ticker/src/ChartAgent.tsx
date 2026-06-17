@@ -6,6 +6,7 @@ interface Props {
   timeframe: string;
   agent: UseChartAgentReturn;
   onClose: () => void;
+  mode?: "overlay" | "fullscreen";
 }
 
 // ── Typewriter text hook ───────────────────────────────────────────────────────
@@ -150,7 +151,7 @@ function VerdictCard({ v, symbol }: { v: VerdictPayload; symbol: string }) {
 }
 
 // ── Main component ─────────────────────────────────────────────────────────────
-export default function ChartAgent({ symbol, timeframe, agent, onClose }: Props) {
+export default function ChartAgent({ symbol, timeframe, agent, onClose, mode = "overlay" }: Props) {
   const { isAnalyzing, isPlaying, currentSpeech, verdict, drawings, startAnalysis, stopAnalysis, clearDrawings } = agent;
 
   const speechText = useTypewriter(currentSpeech);
@@ -165,7 +166,14 @@ export default function ChartAgent({ symbol, timeframe, agent, onClose }: Props)
   };
 
   return (
-    <div style={{
+    <div style={mode === "fullscreen" ? {
+      position: "relative",
+      width: "100%", flex: 1,
+      background: "#0d1117",
+      display: "flex", flexDirection: "column",
+      fontFamily: "monospace",
+      overflow: "hidden",
+    } : {
       position: "absolute", right: 0, top: 0, bottom: 0,
       width: 280,
       background: "#0d1117",

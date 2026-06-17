@@ -1,0 +1,27 @@
+{
+  "name": "APAI — Pro Trading Terminal",
+  "short_name": "APAI",
+  "description": "Bloomberg-level AI trading terminal with real-time prices, signals, and AI Chart Agent.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#080f1e",
+  "theme_color": "#080f1e",
+  "categories": ["finance", "productivity"],
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "type": "image/svg+xml",
+      "sizes": "any",
+      "purpose": "any"
+    }
+  ],
+  "screenshots": [],
+  "shortcuts": [
+    {
+      "name": "BTC/USD",
+      "url": "/",
+      "description": "Open BTC/USD live chart"
+    }
+  ]
+}

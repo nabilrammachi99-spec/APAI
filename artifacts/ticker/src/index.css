@@ -592,27 +592,81 @@ html, body, #root {
 .chip-gray  { background: #1a253530; color: #64748b; }
 .chip-blue  { background: #38bdf815; color: #38bdf8; }
 
+/* ── AI Tools Bar ─────────────────────────────────────────────────────────── */
+.ai-tools-bar {
+  margin-left: auto;
+  display: flex; align-items: stretch;
+  background: #0a0f1a;
+  border: 1px solid #1e2d3d;
+  border-radius: 6px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.ai-tool-btn {
+  display: flex; align-items: center; gap: 5px;
+  background: transparent; border: none;
+  border-right: 1px solid #1e2d3d;
+  font-family: inherit; font-size: 10px; font-weight: 700;
+  letter-spacing: 0.8px; padding: 5px 11px;
+  cursor: pointer; transition: background 0.15s, color 0.15s;
+  white-space: nowrap;
+}
+.ai-tool-btn:last-child { border-right: none; }
+.ai-tool-icon { font-size: 12px; line-height: 1; display: flex; align-items: center; }
+.ai-tool-label { font-size: 9px; font-weight: 700; letter-spacing: 1px; }
+.ai-tool-loading { animation: blink 0.7s infinite; }
+
+.ai-tool-insight { color: #38bdf8; }
+.ai-tool-insight:hover { background: #0d1f30; }
+.ai-tool-insight.ai-tool-on { background: #0d1f30; box-shadow: inset 0 -2px 0 #38bdf8; }
+.ai-tool-insight:disabled { opacity: 0.5; cursor: wait; }
+
+.ai-tool-deep { color: #c084fc; }
+.ai-tool-deep:hover { background: #180d2e; }
+.ai-tool-deep.ai-tool-on { background: #180d2e; box-shadow: inset 0 -2px 0 #c084fc; }
+
+.ai-tool-chat { color: #a78bfa; }
+.ai-tool-chat:hover { background: #1a0e2e; }
+.ai-tool-chat.ai-tool-on { background: #1a0e2e; box-shadow: inset 0 -2px 0 #a78bfa; }
+
+.ai-tool-agent { color: #22c55e; }
+.ai-tool-agent:hover { background: #071a0f; }
+.ai-tool-agent.ai-tool-on { background: #071a0f; box-shadow: inset 0 -2px 0 #22c55e; }
+
+/* hide "EMA" text on small screens to save space */
+@media (max-width: 520px) {
+  .ema-txt { display: none; }
+  .ai-tool-label { display: none; }
+  .ai-tool-btn { padding: 5px 9px; }
+}
+@media (max-width: 768px) {
+  .ai-tools-bar { display: none; } /* tools live in the bottom nav on mobile */
+}
+
 /* ── Mobile Bottom Nav ────────────────────────────────────────────────────── */
 .mobile-nav {
   display: flex;
   background: #080f1e;
   border-top: 1px solid #1a2535;
   flex-shrink: 0;
-  height: 56px;
+  height: 58px;
+  padding-bottom: env(safe-area-inset-bottom, 0px); /* iOS home indicator */
 }
 .mobile-nav-btn {
-  flex: 1;
+  flex: 1; min-width: 0;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 3px;
   background: transparent; border: none;
   color: #334155; font-family: inherit; cursor: pointer;
   transition: all 0.15s;
-  padding: 6px 0;
+  padding: 6px 2px;
+  -webkit-tap-highlight-color: transparent;
 }
-.mobile-nav-btn:hover { color: #64748b; background: #0d1726; }
+.mobile-nav-btn:active { background: #0d1726; }
 .mobile-nav-active { color: #38bdf8 !important; background: #0d1f30 !important; }
-.mobile-nav-icon { font-size: 18px; line-height: 1; }
-.mobile-nav-label { font-size: 9px; font-weight: 700; letter-spacing: 1px; }
+.mobile-nav-agent.mobile-nav-active { color: #22c55e !important; background: #061510 !important; }
+.mobile-nav-icon { font-size: 17px; line-height: 1; }
+.mobile-nav-label { font-size: 8px; font-weight: 700; letter-spacing: 0.8px; }
 
 /* ── RTL support ──────────────────────────────────────────────────────────── */
 .rtl { direction: rtl; }

@@ -110,7 +110,7 @@ function lastCandleClose(candles: Candle[]): number | null {
 }
 
 // ─── Mobile detect ────────────────────────────────────────────────────────────
-type MobileTab = "chart" | "analysis" | "chat" | "signals";
+type MobileTab = "chart" | "analysis" | "agent" | "chat" | "signals";
 
 // ─── App ─────────────────────────────────────────────────────────────────────
 export default function App() {
@@ -469,43 +469,46 @@ export default function App() {
         </div>
       </div>
 
-      {/* EMA legend + AI button */}
+      {/* EMA legend + AI tools bar */}
       <div className="t-ema-legend">
-        <span style={{ color: "#38bdf8" }}>▬ EMA 9</span>
-        <span style={{ color: "#f59e0b" }}>▬ EMA 21</span>
-        <span style={{ color: "#a78bfa" }}>▬ EMA 50</span>
-        <span style={{ color: "#ef4444" }}>▬ EMA 200</span>
-        {loading && <span className="t-loading">{t(lang, "loading")}</span>}
-        <div style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
+        <span style={{ color: "#38bdf8" }}>▬ <span className="ema-txt">EMA </span>9</span>
+        <span style={{ color: "#f59e0b" }}>▬ <span className="ema-txt">EMA </span>21</span>
+        <span style={{ color: "#a78bfa" }}>▬ <span className="ema-txt">EMA </span>50</span>
+        <span style={{ color: "#ef4444" }}>▬ <span className="ema-txt">EMA </span>200</span>
+        {loading && <span className="t-loading">⟳</span>}
+        {/* ── AI Tools Bar ── */}
+        <div className="ai-tools-bar">
           <button
-            className={`ai-insight-btn ${aiLoading ? "ai-insight-loading" : ""}`}
-            onClick={fetchAiInsight}
-            disabled={aiLoading}
-            title="Get AI analysis of this chart"
+            className={`ai-tool-btn ai-tool-insight${aiLoading ? " ai-tool-loading" : ""}`}
+            onClick={fetchAiInsight} disabled={aiLoading}
+            title="Quick AI chart analysis"
           >
-            {aiLoading ? "⟳" : "⬡"} {t(lang, "aiAnalysis")}
+            <span className="ai-tool-icon">{aiLoading ? "⟳" : "⬡"}</span>
+            <span className="ai-tool-label">Insight</span>
           </button>
           <button
-            className="deep-analysis-btn"
+            className="ai-tool-btn ai-tool-deep"
             onClick={() => setShowDeep(true)}
-            title="Deep Analysis — all timeframes"
+            title="Deep multi-timeframe analysis"
           >
-            🔬 DEEP ANALYSIS
+            <span className="ai-tool-icon">◈</span>
+            <span className="ai-tool-label">Deep</span>
           </button>
           <button
-            className="ai-chat-open-btn"
+            className={`ai-tool-btn ai-tool-chat${showChat ? " ai-tool-on" : ""}`}
             onClick={() => isMobile ? setMobileTab("chat") : setShowChat(c => !c)}
-            title="Open AI Chat"
+            title="AI Chat"
           >
-            💬 {t(lang, "aiChat")}
+            <span className="ai-tool-icon">💬</span>
+            <span className="ai-tool-label">Chat</span>
           </button>
           <button
-            className={`ai-chat-open-btn ${showAgent ? "agent-btn-active" : ""}`}
-            onClick={() => setShowAgent(v => !v)}
-            title="AI Chart Agent — autonomous chart markup"
-            style={{ background: showAgent ? "rgba(34,197,94,0.15)" : undefined, borderColor: showAgent ? "#22c55e66" : undefined, color: showAgent ? "#22c55e" : undefined }}
+            className={`ai-tool-btn ai-tool-agent${showAgent ? " ai-tool-on" : ""}`}
+            onClick={() => isMobile ? setMobileTab("agent") : setShowAgent(v => !v)}
+            title="AI Chart Agent — autonomous markup"
           >
-            ⬡ AI AGENT
+            <span className="ai-tool-icon">⬢</span>
+            <span className="ai-tool-label">Agent</span>
           </button>
         </div>
       </div>
@@ -861,6 +864,17 @@ export default function App() {
               {analysisPanel}
             </div>
           )}
+          {mobileTab === "agent" && (
+            <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
+              <ChartAgent
+                symbol={selected}
+                timeframe={activeTf}
+                agent={agent}
+                mode="fullscreen"
+                onClose={() => setMobileTab("chart")}
+              />
+            </div>
+          )}
           {mobileTab === "chat" && (
             <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
               <AiChat
@@ -884,31 +898,23 @@ export default function App() {
 
           {/* Mobile bottom nav */}
           <nav className="mobile-nav">
-            <button
-              className={`mobile-nav-btn ${mobileTab === "chart" ? "mobile-nav-active" : ""}`}
-              onClick={() => setMobileTab("chart")}
-            >
+            <button className={`mobile-nav-btn ${mobileTab === "chart" ? "mobile-nav-active" : ""}`} onClick={() => setMobileTab("chart")}>
               <span className="mobile-nav-icon">📊</span>
               <span className="mobile-nav-label">Chart</span>
             </button>
-            <button
-              className={`mobile-nav-btn ${mobileTab === "analysis" ? "mobile-nav-active" : ""}`}
-              onClick={() => setMobileTab("analysis")}
-            >
+            <button className={`mobile-nav-btn ${mobileTab === "analysis" ? "mobile-nav-active" : ""}`} onClick={() => setMobileTab("analysis")}>
               <span className="mobile-nav-icon">📋</span>
               <span className="mobile-nav-label">Analysis</span>
             </button>
-            <button
-              className={`mobile-nav-btn ${mobileTab === "chat" ? "mobile-nav-active" : ""}`}
-              onClick={() => setMobileTab("chat")}
-            >
-              <span className="mobile-nav-icon">🤖</span>
-              <span className="mobile-nav-label">AI Chat</span>
+            <button className={`mobile-nav-btn ${mobileTab === "agent" ? "mobile-nav-active mobile-nav-agent" : ""}`} onClick={() => setMobileTab("agent")}>
+              <span className="mobile-nav-icon">⬢</span>
+              <span className="mobile-nav-label">Agent</span>
             </button>
-            <button
-              className={`mobile-nav-btn ${mobileTab === "signals" ? "mobile-nav-active" : ""}`}
-              onClick={() => setMobileTab("signals")}
-            >
+            <button className={`mobile-nav-btn ${mobileTab === "chat" ? "mobile-nav-active" : ""}`} onClick={() => setMobileTab("chat")}>
+              <span className="mobile-nav-icon">💬</span>
+              <span className="mobile-nav-label">Chat</span>
+            </button>
+            <button className={`mobile-nav-btn ${mobileTab === "signals" ? "mobile-nav-active" : ""}`} onClick={() => setMobileTab("signals")}>
               <span className="mobile-nav-icon">⚡</span>
               <span className="mobile-nav-label">Signals</span>
             </button>
