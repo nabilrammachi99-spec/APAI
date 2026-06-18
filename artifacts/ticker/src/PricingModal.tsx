@@ -37,7 +37,7 @@ const PLANS = [
     color: "#00e676",
     borderColor: "#00e67644",
     badge: "MOST POPULAR",
-    priceId: "__PRO_PRICE_ID__",
+    priceId: "price_1TjTk3BSZUVUrN4biEOTwXfX",
     features: [
       { text: "All 15+ symbols", ok: true },
       { text: "Timeframes: 1H, 4H, 1D", ok: true },
@@ -57,7 +57,7 @@ const PLANS = [
     color: "#f59e0b",
     borderColor: "#f59e0b44",
     badge: "BEST VALUE",
-    priceId: "__PREMIUM_PRICE_ID__",
+    priceId: "price_1TjTk3BSZUVUrN4b13PQAlfg",
     features: [
       { text: "Everything in PRO", ok: true },
       { text: "ALL timeframes (1M → 1W)", ok: true },
