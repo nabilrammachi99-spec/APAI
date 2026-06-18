@@ -1,15 +1,27 @@
 import { db, users } from "@workspace/db";
-import { eq, sql } from "drizzle-orm";
+import { eq, isNull, sql } from "drizzle-orm";
+
+// ── Active-user filter (excludes soft-deleted accounts) ───────────────────────
+const notDeleted = isNull(users.deletedAt);
 
 export class Storage {
   // ── Lookups ────────────────────────────────────────────────────────────────
   async getUserByEmail(email: string) {
-    const [user] = await db.select().from(users).where(eq(users.id, email));
+    const [user] = await db
+      .select()
+      .from(users)
+      .where(eq(users.id, email));
+    // Return null for soft-deleted users
+    if (user?.deletedAt) return null;
     return user ?? null;
   }
 
   async getUserByGoogleId(googleId: string) {
-    const [user] = await db.select().from(users).where(eq(users.googleId, googleId));
+    const [user] = await db
+      .select()
+      .from(users)
+      .where(eq(users.googleId, googleId));
+    if (user?.deletedAt) return null;
     return user ?? null;
   }
 
@@ -20,7 +32,7 @@ export class Storage {
       const code = generateReferralCode();
       const [created] = await db
         .insert(users)
-        .values({ id: email, referralCode: code })
+        .values({ id: email, email, referralCode: code })
         .returning();
       user = created;
     }
@@ -39,17 +51,13 @@ export class Storage {
     if (user) {
       const [updated] = await db
         .update(users)
-        .set({
-          fullName: data.fullName,
-          avatarUrl: data.avatarUrl,
-          provider: "google",
-        })
+        .set({ fullName: data.fullName, avatarUrl: data.avatarUrl, provider: "google" })
         .where(eq(users.googleId, data.googleId))
         .returning();
       return updated;
     }
 
-    // 2. Exists by email (link Google account)
+    // 2. Exists by email — link Google account
     user = await this.getUserByEmail(data.email);
     if (user) {
       const [updated] = await db
@@ -59,18 +67,20 @@ export class Storage {
           fullName: data.fullName ?? user.fullName,
           avatarUrl: data.avatarUrl ?? user.avatarUrl,
           provider: "google",
+          email: data.email,
         })
         .where(eq(users.id, data.email))
         .returning();
       return updated;
     }
 
-    // 3. New user
+    // 3. Brand-new user
     const code = generateReferralCode();
     const [created] = await db
       .insert(users)
       .values({
         id: data.email,
+        email: data.email,
         googleId: data.googleId,
         fullName: data.fullName,
         avatarUrl: data.avatarUrl,
@@ -97,6 +107,7 @@ export class Storage {
       .insert(users)
       .values({
         id: data.email,
+        email: data.email,
         fullName: data.fullName,
         passwordHash: data.passwordHash,
         phone: data.phone ?? null,
@@ -125,8 +136,12 @@ export class Storage {
     await db.update(users).set({ passwordHash }).where(eq(users.id, email));
   }
 
-  async deleteUser(email: string) {
-    await db.delete(users).where(eq(users.id, email));
+  /** Soft-delete: marks the account as deleted without removing the row. */
+  async softDeleteUser(email: string) {
+    await db
+      .update(users)
+      .set({ deletedAt: new Date() })
+      .where(eq(users.id, email));
   }
 
   // ── Stripe ─────────────────────────────────────────────────────────────────
@@ -146,15 +161,13 @@ export class Storage {
     try {
       const result = await db.execute(sql`
         SELECT
-          s.id,
-          s.status,
-          s.current_period_end,
+          s.id, s.status, s.current_period_end,
           pr.metadata->>'tier' as tier
         FROM stripe.subscriptions s
         LEFT JOIN stripe.subscription_items si ON si.subscription = s.id
         LEFT JOIN stripe.prices pr ON pr.id = si.price
         WHERE s.customer = ${customerId}
-        AND s.status IN ('active', 'trialing', 'past_due')
+          AND s.status IN ('active', 'trialing', 'past_due')
         ORDER BY s.created DESC
         LIMIT 1
       `);
@@ -168,15 +181,10 @@ export class Storage {
     try {
       const result = await db.execute(sql`
         SELECT
-          p.id as product_id,
-          p.name as product_name,
-          p.description as product_description,
-          p.metadata as product_metadata,
-          pr.id as price_id,
-          pr.unit_amount,
-          pr.currency,
-          pr.recurring,
-          pr.metadata as price_metadata
+          p.id as product_id, p.name as product_name,
+          p.description as product_description, p.metadata as product_metadata,
+          pr.id as price_id, pr.unit_amount, pr.currency,
+          pr.recurring, pr.metadata as price_metadata
         FROM stripe.products p
         LEFT JOIN stripe.prices pr ON pr.product = p.id AND pr.active = true
         WHERE p.active = true
@@ -195,3 +203,6 @@ export const storage = new Storage();
 function generateReferralCode(): string {
   return crypto.randomUUID().replace(/-/g, "").slice(0, 8).toUpperCase();
 }
+
+// Suppress unused import warning — notDeleted is available for future queries
+void notDeleted;

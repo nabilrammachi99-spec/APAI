@@ -1,28 +1,9 @@
 import { Router } from "express";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
-import passport from "../lib/passport.js";
 import { storage } from "../storage.js";
 
 const router = Router();
-
-// ── Google OAuth ──────────────────────────────────────────────────────────────
-
-// GET /api/auth/google — redirect to Google consent screen
-router.get(
-  "/auth/google",
-  passport.authenticate("google", { scope: ["profile", "email"] })
-);
-
-// GET /api/auth/google/callback — Google returns here
-router.get(
-  "/auth/google/callback",
-  passport.authenticate("google", { failureRedirect: "/?auth=error" }),
-  (_req, res) => {
-    // Successful authentication — redirect to frontend root
-    res.redirect("/");
-  }
-);
 
 // ── Local Registration ────────────────────────────────────────────────────────
 
@@ -57,16 +38,16 @@ router.post("/auth/register", async (req, res) => {
     res.json({
       ok: true,
       user: {
-        id: user.id,
-        fullName: user.fullName,
-        email: user.id,
-        avatarUrl: user.avatarUrl,
-        country: user.country,
-        phone: user.phone,
-        provider: user.provider,
-        referralCode: user.referralCode,
+        id:            user.id,
+        fullName:      user.fullName,
+        email:         user.email ?? user.id,
+        avatarUrl:     user.avatarUrl,
+        country:       user.country,
+        phone:         user.phone,
+        provider:      user.provider,
+        referralCode:  user.referralCode,
         referralCount: user.referralCount,
-        createdAt: user.createdAt,
+        createdAt:     user.createdAt,
       },
     });
   } catch (err: unknown) {
@@ -79,9 +60,7 @@ router.post("/auth/register", async (req, res) => {
   }
 });
 
-// ── Legacy admin view ─────────────────────────────────────────────────────────
-
-// GET /api/auth/registrations — admin view
+// ── Legacy admin view (now a no-op) ──────────────────────────────────────────
 router.get("/auth/registrations", (_req, res) => {
   res.json({ message: "Migrated to database — query the users table directly." });
 });

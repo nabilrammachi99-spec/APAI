@@ -3,5 +3,6 @@
 - [React state naming](react-state-naming.md) — Never name React state `interval`/`setInterval` — shadows global window.setInterval; use `activeTf`/`setActiveTf` pattern.
 - [RSI Wilder warmup](rsi-wilder.md) — Wilder RSI needs 2×period candles minimum; seed SMA over first 14, then warm up silently for 14 more, emit from bar 28 onward.
 - [Confidence caps + counter-trend](signal-confidence-caps.md) — Hard caps: BUY/SELL 75%, HOLD 65%, counter-trend 60%; STRONG BUY only when 4+/5 TFs buy + EMA bullish + RSI 40-65.
-- [User registrations](user-registrations.md) — POST /api/auth/register stores to registrations.json; GET /api/auth/registrations shows all; called from LandingPage on Google sign-in.
+- [Auth backend stack](auth-backend-stack.md) — Passport+sessions+Google OAuth+bcrypt wired in; session cookie name is "apai.sid"; OAuth routes at /auth (not /api); soft-delete via deletedAt.
+- [connect-pg-simple esbuild fix](connect-pg-simple-esbuild.md) — Must set createTableIfMissing:false and pre-create session table via raw SQL; esbuild bundle drops the table.sql file the lib reads.
 - [Subscription tiers](subscription-tiers.md) — 3-tier system: free/pro/premium via localStorage; DEV override via apai_dev_tier; stooq candle format requires Date,Time,Open,High,Low,Close,Volume (intraday) or Date,Open,High,Low,Close,Volume (daily).

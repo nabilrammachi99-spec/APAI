@@ -5,7 +5,7 @@ import { storage } from "../storage.js";
 
 const router = Router();
 
-// ── Auth guard middleware ──────────────────────────────────────────────────────
+// ── Auth guard ────────────────────────────────────────────────────────────────
 const requireAuth: RequestHandler = (req, res, next) => {
   if (!req.isAuthenticated()) {
     res.status(401).json({ error: "Not authenticated" });
@@ -14,19 +14,19 @@ const requireAuth: RequestHandler = (req, res, next) => {
   next();
 };
 
-/** Strip sensitive fields before sending to client */
+/** Strip sensitive fields before returning to client */
 function publicUser(user: Express.User) {
   return {
-    id:            user.id,
-    fullName:      user.fullName,
-    email:         user.id,
-    avatarUrl:     user.avatarUrl,
-    country:       user.country,
-    phone:         user.phone,
-    provider:      user.provider,
-    referralCode:  user.referralCode,
-    referralCount: user.referralCount,
-    createdAt:     user.createdAt,
+    id:                   user.id,
+    fullName:             user.fullName,
+    email:                user.email ?? user.id,
+    avatarUrl:            user.avatarUrl,
+    country:              user.country,
+    phone:                user.phone,
+    provider:             user.provider,
+    referralCode:         user.referralCode,
+    referralCount:        user.referralCount,
+    createdAt:            user.createdAt,
     stripeCustomerId:     user.stripeCustomerId,
     stripeSubscriptionId: user.stripeSubscriptionId,
   };
@@ -40,7 +40,7 @@ router.get("/user/session", requireAuth, (req, res) => {
 // ── GET /api/user/profile ─────────────────────────────────────────────────────
 router.get("/user/profile", requireAuth, async (req, res) => {
   const fresh = await storage.getUserByEmail(req.user!.id);
-  if (!fresh) { res.status(404).json({ error: "User not found" }); return; }
+  if (!fresh || fresh.deletedAt) { res.status(404).json({ error: "User not found" }); return; }
   res.json(publicUser(fresh));
 });
 
@@ -75,9 +75,8 @@ router.post("/user/change-password", requireAuth, async (req, res) => {
   }
 
   const user = await storage.getUserByEmail(req.user!.id);
-  if (!user) { res.status(404).json({ error: "User not found" }); return; }
+  if (!user || user.deletedAt) { res.status(404).json({ error: "User not found" }); return; }
 
-  // Google-only users have no password
   if (!user.passwordHash) {
     res.status(400).json({ error: "No password set — sign in with Google" });
     return;
@@ -96,22 +95,34 @@ router.post("/user/logout", requireAuth, (req, res) => {
   req.logout((err) => {
     if (err) { res.status(500).json({ error: "Logout failed" }); return; }
     req.session.destroy(() => {
-      res.clearCookie("connect.sid");
+      res.clearCookie("apai.sid");   // matches session name configured in app.ts
       res.json({ ok: true });
     });
   });
 });
 
 // ── DELETE /api/user/account ──────────────────────────────────────────────────
+// Requires explicit confirmation payload { confirm: "DELETE" }
+const DeleteAccountSchema = z.object({
+  confirm: z.literal("DELETE"),
+});
+
 router.delete("/user/account", requireAuth, async (req, res) => {
+  const parsed = DeleteAccountSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Send { "confirm": "DELETE" } to confirm account deletion' });
+    return;
+  }
+
   const email = req.user!.id;
   req.logout((err) => {
     if (err) { res.status(500).json({ error: "Could not delete account" }); return; }
     req.session.destroy(async () => {
       try {
-        await storage.deleteUser(email);
+        await storage.softDeleteUser(email);
+        res.clearCookie("apai.sid");
         res.json({ ok: true });
-      } catch (e) {
+      } catch {
         res.status(500).json({ error: "Delete failed" });
       }
     });
