@@ -181,11 +181,6 @@ export default function App() {
   const agent = useChartAgent();
   const [showAgent, setShowAgent] = useState(false);
 
-  // Show landing page if not yet entered
-  if (!entered) {
-    return <LandingPage lang={lang} onEnter={handleEnterApp} />;
-  }
-
   const isRtl = lang === "ar";
 
   const flashTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
@@ -761,6 +756,11 @@ export default function App() {
       </div>
     </aside>
   );
+
+  // Show landing page if not yet entered — placed here so ALL hooks above run unconditionally
+  if (!entered) {
+    return <LandingPage lang={lang} onEnter={handleEnterApp} />;
+  }
 
   return (
     <div className={`terminal-root ${isRtl ? "rtl" : ""}`} dir={isRtl ? "rtl" : "ltr"}>
