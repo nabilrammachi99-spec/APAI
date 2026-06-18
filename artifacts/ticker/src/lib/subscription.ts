@@ -38,21 +38,31 @@ export async function syncSubscriptionFromApi(email: string): Promise<Tier> {
 
 /**
  * Starts a Stripe Checkout session for the given email + priceId.
- * Redirects the browser to Stripe's hosted checkout page.
+ * Opens Stripe's hosted checkout page in a new tab (works inside iframes too).
  */
 export async function startCheckout(email: string, priceId: string): Promise<void> {
-  const res = await fetch('/api/stripe/checkout', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, priceId }),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({})) as { error?: string };
-    throw new Error(err.error ?? 'Checkout failed');
-  }
-  const data = await res.json() as { url?: string };
-  if (data.url) {
-    window.location.href = data.url;
+  // Open a blank window synchronously (before await) so popup-blockers don't fire
+  const win = window.open('', '_blank');
+  try {
+    const res = await fetch('/api/stripe/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, priceId }),
+    });
+    if (!res.ok) {
+      win?.close();
+      const err = await res.json().catch(() => ({})) as { error?: string };
+      throw new Error(err.error ?? 'Checkout failed');
+    }
+    const data = await res.json() as { url?: string };
+    if (data.url && win) {
+      win.location.href = data.url;
+    } else {
+      win?.close();
+    }
+  } catch (err) {
+    win?.close();
+    throw err;
   }
 }
 
@@ -60,18 +70,27 @@ export async function startCheckout(email: string, priceId: string): Promise<voi
  * Opens Stripe Customer Portal for the given email.
  */
 export async function openCustomerPortal(email: string): Promise<void> {
-  const res = await fetch('/api/stripe/portal', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email }),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({})) as { error?: string };
-    throw new Error(err.error ?? 'Portal unavailable');
-  }
-  const data = await res.json() as { url?: string };
-  if (data.url) {
-    window.location.href = data.url;
+  const win = window.open('', '_blank');
+  try {
+    const res = await fetch('/api/stripe/portal', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email }),
+    });
+    if (!res.ok) {
+      win?.close();
+      const err = await res.json().catch(() => ({})) as { error?: string };
+      throw new Error(err.error ?? 'Portal unavailable');
+    }
+    const data = await res.json() as { url?: string };
+    if (data.url && win) {
+      win.location.href = data.url;
+    } else {
+      win?.close();
+    }
+  } catch (err) {
+    win?.close();
+    throw err;
   }
 }
 
