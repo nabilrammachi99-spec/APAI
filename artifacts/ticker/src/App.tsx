@@ -8,6 +8,7 @@ import TickerBar from "./TickerBar";
 import DeepAnalysis from "./DeepAnalysis";
 import LandingPage from "./LandingPage";
 import SignalAlert from "./SignalAlert";
+import { Link } from "react-router-dom";
 import PricingModal from "./PricingModal";
 import AccountPanel from "./AccountPanel";
 import { getUserTier, setUserTier, syncSubscriptionFromApi, type Tier } from "./lib/subscription";
@@ -849,13 +850,18 @@ export default function App() {
         </div>
         <div className="t-header-center">
           {!isMobile && (
-            <button className="t-nav-btn t-nav-signals" onClick={() => setShowSignals(true)}>
-              <span className={`t-nav-dot ${signalCount > 0 ? "t-nav-dot-live" : ""}`} />
-              {t(lang, "activeSignals")}
-              {signalCount > 0 && (
-                <span className="t-sig-badge">{signalCount}</span>
-              )}
-            </button>
+            <>
+              <button className="t-nav-btn t-nav-signals" onClick={() => setShowSignals(true)}>
+                <span className={`t-nav-dot ${signalCount > 0 ? "t-nav-dot-live" : ""}`} />
+                {t(lang, "activeSignals")}
+                {signalCount > 0 && (
+                  <span className="t-sig-badge">{signalCount}</span>
+                )}
+              </button>
+              <Link to="/about" className="t-nav-btn t-nav-page">About</Link>
+              <Link to="/pricing" className="t-nav-btn t-nav-page">Pricing</Link>
+              <Link to="/dashboard" className="t-nav-btn t-nav-page">Dashboard</Link>
+            </>
           )}
         </div>
 

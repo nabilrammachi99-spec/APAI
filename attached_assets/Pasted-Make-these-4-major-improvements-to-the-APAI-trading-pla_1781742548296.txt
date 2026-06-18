@@ -1,0 +1,56 @@
+Make these 4 major improvements to the APAI trading platform:
+
+## 1 — Google OAuth (Gmail Login)
+Add Google Sign-In button on the login/signup page alongside existing auth.
+- Use Google OAuth 2.0
+- Button style: white with Google logo, text "Continue with Google"
+- On success: create or find user in DB, start session
+- Required env vars: GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET (already set or add placeholders)
+- Redirect back to main app after login
+
+## 2 — Full UI Redesign (New Color Scheme)
+Replace the current color palette with a more premium, attention-grabbing theme:
+- Primary accent: Electric Orange #FF6B00 or Deep Gold #FFB300
+- Background: Rich dark #0A0A0F (deeper black)
+- Cards/panels: #0F0F1A with subtle gold border
+- Text: Pure white #FFFFFF for primary, #A0A0B0 for secondary
+- Buttons: Gold gradient (from #FFB300 to #FF8C00)
+- Chart area: Keep dark but add subtle gold grid lines
+- Logo "APAI": Make it more prominent with gold gradient text
+- Overall feel: Premium fintech / Bloomberg terminal inspired
+
+## 3 — Close Button (X) on AI Chat Panel
+The AI chat panel currently has no way to close it.
+Add a visible X button in the top-right corner of the chat panel.
+- Style: subtle circle with X icon, matches dark theme
+- On click: closes/hides the chat panel, chart returns to full width
+- Smooth CSS transition animation
+
+## 4 — Add Important App Pages
+Create these pages to make APAI feel like a complete professional app:
+
+### /about — About APAI
+- Hero section: "AI-Powered Trading Intelligence"
+- Features list with icons
+- Team/mission section (placeholder)
+- CTA: Start Trading Free
+
+### /pricing — Pricing Page  
+- Full pricing table (Free / Pro $19 / Premium $49)
+- Feature comparison table
+- FAQ section
+- Stripe checkout buttons
+
+### /legal — Legal & Privacy
+- Terms of Service (template)
+- Privacy Policy (template)
+- Cookie Policy
+
+### /dashboard — User Dashboard
+- Account overview (plan, usage stats)
+- Subscription management
+- Referral program section
+- Recent activity
+
+Add navigation links to these pages in the main navbar and footer.
+Make sure everything compiles with zero TypeScript errors.
