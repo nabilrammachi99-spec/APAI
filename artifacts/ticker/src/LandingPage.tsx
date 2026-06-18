@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import type { UserProfile } from "./AuthModal";
 import type { Lang } from "./i18n";
+import LandingBg from "./LandingBg";
 
 declare global {
   interface Window {
@@ -109,6 +110,9 @@ export default function LandingPage({ lang, onEnter }: Props) {
     <div className="lp-root" dir={isRtl ? "rtl" : "ltr"}>
       {/* Animated grid background */}
       <div className="lp-grid-bg" />
+
+      {/* Animated background layer: candles + particles + signals + neural net */}
+      <LandingBg />
 
       {/* Floating ticker strip */}
       <div className="lp-ticker-strip">
