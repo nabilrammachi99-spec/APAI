@@ -9,6 +9,7 @@ import DeepAnalysis from "./DeepAnalysis";
 import LandingPage from "./LandingPage";
 import SignalAlert from "./SignalAlert";
 import PricingModal from "./PricingModal";
+import AccountPanel from "./AccountPanel";
 import { getUserTier, setUserTier, syncSubscriptionFromApi, type Tier } from "./lib/subscription";
 import { t } from "./i18n";
 import type { Lang } from "./i18n";
@@ -139,6 +140,9 @@ export default function App() {
   const [showPricing, setShowPricing] = useState(false);
   const [tierBannerDismissed, setTierBannerDismissed] = useState(false);
   const [paymentBanner, setPaymentBanner] = useState<"success" | "cancel" | null>(null);
+  const [showAiMenu, setShowAiMenu] = useState(false);
+  const [showAccount, setShowAccount] = useState(false);
+  const aiDropRef = useRef<HTMLDivElement>(null);
 
   const [lang, setLang] = useState<Lang>(() => {
     return (localStorage.getItem("tradeai_lang") as Lang | null) ?? "en";
@@ -193,6 +197,18 @@ export default function App() {
     window.addEventListener("resize", handler);
     return () => window.removeEventListener("resize", handler);
   }, []);
+
+  // ── Close AI dropdown on outside click ────────────────────────────────────
+  useEffect(() => {
+    if (!showAiMenu) return;
+    const handler = (e: MouseEvent) => {
+      if (aiDropRef.current && !aiDropRef.current.contains(e.target as Node)) {
+        setShowAiMenu(false);
+      }
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [showAiMenu]);
 
   // ── Stripe: handle payment return + sync subscription ─────────────────────
   useEffect(() => {
@@ -498,40 +514,62 @@ export default function App() {
         <span style={{ color: "#a78bfa" }}>▬ <span className="ema-txt">EMA </span>50</span>
         <span style={{ color: "#ef4444" }}>▬ <span className="ema-txt">EMA </span>200</span>
         {loading && <span className="t-loading">⟳</span>}
-        {/* ── AI Tools Bar ── */}
-        <div className="ai-tools-bar">
+        {/* ── AI Tools Dropdown ── */}
+        <div className="ai-drop-wrap" ref={aiDropRef}>
           <button
-            className={`ai-tool-btn ai-tool-insight${aiLoading ? " ai-tool-loading" : ""}`}
-            onClick={fetchAiInsight} disabled={aiLoading}
-            title="Quick AI chart analysis"
+            className={`ai-drop-trigger${showAiMenu ? " ai-drop-trigger-on" : ""}`}
+            onClick={() => setShowAiMenu(v => !v)}
+            title="AI Tools"
           >
-            <span className="ai-tool-icon">{aiLoading ? "⟳" : "⬡"}</span>
-            <span className="ai-tool-label">Insight</span>
+            <span className="ai-drop-icon">✦</span>
+            <span className="ai-drop-label">AI</span>
+            <span className="ai-drop-caret">{showAiMenu ? "▴" : "▾"}</span>
           </button>
-          <button
-            className="ai-tool-btn ai-tool-deep"
-            onClick={() => setShowDeep(true)}
-            title="Deep multi-timeframe analysis"
-          >
-            <span className="ai-tool-icon">◈</span>
-            <span className="ai-tool-label">Deep</span>
-          </button>
-          <button
-            className={`ai-tool-btn ai-tool-chat${showChat ? " ai-tool-on" : ""}`}
-            onClick={() => isMobile ? setMobileTab("chat") : setShowChat(c => !c)}
-            title="AI Chat"
-          >
-            <span className="ai-tool-icon">💬</span>
-            <span className="ai-tool-label">Chat</span>
-          </button>
-          <button
-            className={`ai-tool-btn ai-tool-agent${showAgent ? " ai-tool-on" : ""}`}
-            onClick={() => isMobile ? setMobileTab("agent") : setShowAgent(v => !v)}
-            title="AI Chart Agent — autonomous markup"
-          >
-            <span className="ai-tool-icon">⬢</span>
-            <span className="ai-tool-label">Agent</span>
-          </button>
+          {showAiMenu && (
+            <div className="ai-drop-menu">
+              <button
+                className={`ai-drop-item ai-drop-insight${aiLoading ? " ai-drop-loading" : ""}`}
+                onClick={() => { fetchAiInsight(); setShowAiMenu(false); }}
+                disabled={aiLoading}
+              >
+                <span className="ai-drop-item-icon">🔍</span>
+                <div>
+                  <div className="ai-drop-item-name">{aiLoading ? "Analyzing…" : "Insight"}</div>
+                  <div className="ai-drop-item-desc">Quick AI chart analysis</div>
+                </div>
+              </button>
+              <button
+                className="ai-drop-item ai-drop-deep"
+                onClick={() => { setShowDeep(true); setShowAiMenu(false); }}
+              >
+                <span className="ai-drop-item-icon">🧠</span>
+                <div>
+                  <div className="ai-drop-item-name">Deep Analysis</div>
+                  <div className="ai-drop-item-desc">Multi-timeframe breakdown</div>
+                </div>
+              </button>
+              <button
+                className={`ai-drop-item ai-drop-chat${showChat ? " ai-drop-item-on" : ""}`}
+                onClick={() => { isMobile ? setMobileTab("chat") : setShowChat(c => !c); setShowAiMenu(false); }}
+              >
+                <span className="ai-drop-item-icon">💬</span>
+                <div>
+                  <div className="ai-drop-item-name">Chat</div>
+                  <div className="ai-drop-item-desc">Ask anything about the chart</div>
+                </div>
+              </button>
+              <button
+                className={`ai-drop-item ai-drop-agent${showAgent ? " ai-drop-item-on" : ""}`}
+                onClick={() => { isMobile ? setMobileTab("agent") : setShowAgent(v => !v); setShowAiMenu(false); }}
+              >
+                <span className="ai-drop-item-icon">🤖</span>
+                <div>
+                  <div className="ai-drop-item-name">Agent</div>
+                  <div className="ai-drop-item-desc">Autonomous chart markup</div>
+                </div>
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -762,6 +800,18 @@ export default function App() {
         </div>
       )}
 
+      {showAccount && (
+        <AccountPanel
+          user={user}
+          lang={lang}
+          tier={tier}
+          onClose={() => setShowAccount(false)}
+          onChangeLang={changeLang}
+          onUpgrade={() => { setShowAccount(false); setShowPricing(true); }}
+          onSignOut={handleSignOut}
+        />
+      )}
+
       <SignalAlert
         onSelect={(sym, tf) => {
           setSelected(sym);
@@ -843,6 +893,18 @@ export default function App() {
               {t(lang, "signIn")}
             </button>
           )}
+
+          {/* Settings / Account button */}
+          <button
+            className={`acct-nav-btn${showAccount ? " acct-nav-btn-on" : ""}`}
+            onClick={() => setShowAccount(v => !v)}
+            title="Account & Settings"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            </svg>
+          </button>
 
           <div className="t-live-badge">
             <span className="t-live-dot" /> {!isMobile && "LIVE"}
