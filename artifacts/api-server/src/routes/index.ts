@@ -13,6 +13,7 @@ import chartAgentRouter from "./chart-agent.js";
 import stripeRouter from "./stripe.js";
 import configRouter from "./config.js";
 import paymentIntentRouter from "./payment-intent.js";
+import userRouter from "./user.js";
 
 const router: IRouter = Router();
 router.use(healthRouter);
@@ -29,5 +30,6 @@ router.use(chartAgentRouter);
 router.use(stripeRouter);
 router.use(configRouter);
 router.use(paymentIntentRouter);
+router.use(userRouter);
 
 export default router;

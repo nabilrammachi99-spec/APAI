@@ -1,23 +1,144 @@
-import { db, users } from '@workspace/db';
-import { eq, sql } from 'drizzle-orm';
+import { db, users } from "@workspace/db";
+import { eq, sql } from "drizzle-orm";
 
 export class Storage {
+  // ── Lookups ────────────────────────────────────────────────────────────────
   async getUserByEmail(email: string) {
     const [user] = await db.select().from(users).where(eq(users.id, email));
     return user ?? null;
   }
 
+  async getUserByGoogleId(googleId: string) {
+    const [user] = await db.select().from(users).where(eq(users.googleId, googleId));
+    return user ?? null;
+  }
+
+  // ── Legacy: get-or-create (used by Stripe flow) ────────────────────────────
   async getOrCreateUser(email: string) {
     let user = await this.getUserByEmail(email);
     if (!user) {
-      const [created] = await db.insert(users).values({ id: email }).returning();
+      const code = generateReferralCode();
+      const [created] = await db
+        .insert(users)
+        .values({ id: email, referralCode: code })
+        .returning();
       user = created;
     }
     return user;
   }
 
-  async updateUserStripe(email: string, data: { stripeCustomerId?: string | null; stripeSubscriptionId?: string | null }) {
-    const [updated] = await db.update(users).set(data).where(eq(users.id, email)).returning();
+  // ── Google OAuth upsert ────────────────────────────────────────────────────
+  async upsertGoogleUser(data: {
+    googleId: string;
+    email: string;
+    fullName: string;
+    avatarUrl: string | null;
+  }) {
+    // 1. Already exists by googleId
+    let user = await this.getUserByGoogleId(data.googleId);
+    if (user) {
+      const [updated] = await db
+        .update(users)
+        .set({
+          fullName: data.fullName,
+          avatarUrl: data.avatarUrl,
+          provider: "google",
+        })
+        .where(eq(users.googleId, data.googleId))
+        .returning();
+      return updated;
+    }
+
+    // 2. Exists by email (link Google account)
+    user = await this.getUserByEmail(data.email);
+    if (user) {
+      const [updated] = await db
+        .update(users)
+        .set({
+          googleId: data.googleId,
+          fullName: data.fullName ?? user.fullName,
+          avatarUrl: data.avatarUrl ?? user.avatarUrl,
+          provider: "google",
+        })
+        .where(eq(users.id, data.email))
+        .returning();
+      return updated;
+    }
+
+    // 3. New user
+    const code = generateReferralCode();
+    const [created] = await db
+      .insert(users)
+      .values({
+        id: data.email,
+        googleId: data.googleId,
+        fullName: data.fullName,
+        avatarUrl: data.avatarUrl,
+        provider: "google",
+        referralCode: code,
+      })
+      .returning();
+    return created;
+  }
+
+  // ── Local registration ─────────────────────────────────────────────────────
+  async createLocalUser(data: {
+    email: string;
+    fullName: string;
+    passwordHash: string;
+    phone?: string;
+    country?: string;
+  }) {
+    const existing = await this.getUserByEmail(data.email);
+    if (existing) throw new Error("EMAIL_TAKEN");
+
+    const code = generateReferralCode();
+    const [created] = await db
+      .insert(users)
+      .values({
+        id: data.email,
+        fullName: data.fullName,
+        passwordHash: data.passwordHash,
+        phone: data.phone ?? null,
+        country: data.country ?? null,
+        provider: "local",
+        referralCode: code,
+      })
+      .returning();
+    return created;
+  }
+
+  // ── Profile updates ────────────────────────────────────────────────────────
+  async updateUserProfile(
+    email: string,
+    data: { fullName?: string; phone?: string; country?: string }
+  ) {
+    const [updated] = await db
+      .update(users)
+      .set(data)
+      .where(eq(users.id, email))
+      .returning();
+    return updated;
+  }
+
+  async updatePassword(email: string, passwordHash: string) {
+    await db.update(users).set({ passwordHash }).where(eq(users.id, email));
+  }
+
+  async deleteUser(email: string) {
+    await db.delete(users).where(eq(users.id, email));
+  }
+
+  // ── Stripe ─────────────────────────────────────────────────────────────────
+  async updateUserStripe(
+    email: string,
+    data: { stripeCustomerId?: string | null; stripeSubscriptionId?: string | null }
+  ) {
+    const [updated] = await db
+      .update(users)
+      .set(data)
+      .where(eq(users.id, email))
+      .returning();
     return updated;
   }
 
@@ -69,3 +190,8 @@ export class Storage {
 }
 
 export const storage = new Storage();
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+function generateReferralCode(): string {
+  return crypto.randomUUID().replace(/-/g, "").slice(0, 8).toUpperCase();
+}
