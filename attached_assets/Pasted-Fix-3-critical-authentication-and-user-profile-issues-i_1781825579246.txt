@@ -1,0 +1,78 @@
+Fix 3 critical authentication and user profile issues in APAI:
+
+## 1 — Fix Google OAuth (Real Authentication)
+
+The Google login button exists but doesn't work properly. Fix it completely:
+
+- Implement real Google OAuth 2.0 flow using passport-google-oauth20
+- Required env vars: GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, 
+  VITE_GOOGLE_CLIENT_ID (already in Replit Secrets)
+- Flow: 
+  1. User clicks "الدخول عبر Google"
+  2. Redirects to real Google consent screen
+  3. Google returns to /auth/google/callback
+  4. Create or update user in DB with: googleId, email, displayName, avatar
+  5. Start session and redirect to main trading app
+- If user already exists with same email → link accounts
+- Show user's Google avatar + name in navbar after login
+- Callback URL: use the Replit app URL + /auth/google/callback
+
+## 2 — Fix Registration Form (Complete User Info)
+
+The signup/registration form is missing important fields. Add:
+- Full Name (required)
+- Email (required)  
+- Password (required, min 8 chars)
+- Confirm Password (required)
+- Country (dropdown, with Morocco as default)
+- Phone number (optional)
+- Agree to Terms checkbox (required)
+- Already have account? → Login link
+
+On successful registration:
+- Save all fields to DB (hash password with bcrypt)
+- Send welcome email if email service configured (or skip gracefully)
+- Auto-login and redirect to main app
+- Show success toast notification
+
+## 3 — Complete Privacy & Profile Page (/profile)
+
+Create a full user profile/settings page at /profile with these sections:
+
+### Personal Information
+- Display/edit: Full Name, Email, Phone, Country
+- Profile picture (Google avatar or upload)
+- Member since date
+- Current subscription plan badge
+
+### Security Settings  
+- Change password (old + new + confirm)
+- Connected accounts (Google OAuth status)
+- Active sessions list
+- Logout all devices button
+
+### Privacy Settings
+- Email notifications toggle (signals, news, updates)
+- Data sharing preferences
+- Download my data button (placeholder)
+- Delete account (with confirmation modal)
+
+### Subscription & Billing
+- Current plan (Free/Pro/Premium)
+- Upgrade button → pricing page
+- Next billing date
+- Cancel subscription button
+
+### Referral Program
+- Unique referral link (auto-generated per user)
+- Stats: referrals count, rewards earned
+- "Refer a friend → they get 1 FREE week PRO" 
+- Copy link button + share buttons
+
+## Technical Requirements:
+- All routes protected (redirect to login if not authenticated)
+- Use existing session/auth middleware
+- TypeScript strict — zero errors
+- Consistent with APAI dark gold theme
+- Mobile responsive
+- Add /profile link in navbar (user avatar dropdown)
