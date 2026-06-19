@@ -930,15 +930,18 @@ export default function App() {
                   <Link to="/profile" className="user-drop-item" onClick={() => setShowUserDrop(false)}>
                     <span className="user-drop-item-icon">👤</span> Profile
                   </Link>
-                  <Link to="/dashboard" className="user-drop-item" onClick={() => setShowUserDrop(false)}>
-                    <span className="user-drop-item-icon">📊</span> Dashboard
-                  </Link>
+                  <button
+                    className="user-drop-item"
+                    onClick={() => { setShowAccount(true); setShowUserDrop(false); }}
+                  >
+                    <span className="user-drop-item-icon">⚙</span> Settings
+                  </button>
                   <div className="user-drop-divider" />
                   <button
                     className="user-drop-item user-drop-signout"
                     onClick={() => { void handleSignOut(); setShowUserDrop(false); }}
                   >
-                    <span className="user-drop-item-icon">→</span> Sign Out
+                    <span className="user-drop-item-icon">→</span> Sign out
                   </button>
                 </div>
               )}

@@ -1,5 +1,5 @@
-import { useState, useEffect, useRef } from "react";
-import { useNavigate, Link } from "react-router-dom";
+import { useState, useEffect } from "react";
+import { useNavigate, Link, Navigate } from "react-router-dom";
 import PageLayout from "./PageLayout";
 import { useSession } from "../context/SessionContext";
 import { getUserTier, openCustomerPortal, type Tier } from "../lib/subscription";
@@ -180,11 +180,39 @@ export default function ProfilePage() {
   // ── Subscription ──────────────────────────────────────────────────────
   const tier = getUserTier();
   const [portalLoading, setPortalLoading] = useState(false);
+  const [cancelLoading, setCancelLoading] = useState(false);
+  const [nextBillingDate, setNextBillingDate] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (section !== "subscription") return;
+    const email = user?.email;
+    if (!email || tier === "free") return;
+    fetch(`/api/stripe/subscription?email=${encodeURIComponent(email)}`, { credentials: "include" })
+      .then(r => r.json() as Promise<{ status?: string; tier?: string; currentPeriodEnd?: number }>)
+      .then(d => {
+        if (d.currentPeriodEnd) {
+          setNextBillingDate(
+            new Date(d.currentPeriodEnd * 1000).toLocaleDateString("en-US", {
+              year: "numeric", month: "long", day: "numeric",
+            })
+          );
+        }
+      })
+      .catch(() => {});
+  }, [section, user?.email, tier]);
+
   const handlePortal = async () => {
     if (!user?.email) return;
     setPortalLoading(true);
     try { await openCustomerPortal(user.email); }
     catch { setPortalLoading(false); }
+  };
+
+  const handleCancelPlan = async () => {
+    if (!user?.email) return;
+    setCancelLoading(true);
+    try { await openCustomerPortal(user.email); }
+    catch { setCancelLoading(false); }
   };
 
   // ── Referral ──────────────────────────────────────────────────────────
@@ -208,28 +236,15 @@ export default function ProfilePage() {
     navigate("/");
   };
 
-  if (loading) {
+  // Redirect to terminal if session has resolved and no authenticated user
+  if (!loading && (!user || !user.isAuthenticated)) {
+    return <Navigate to="/" replace />;
+  }
+
+  if (loading || !user) {
     return (
       <PageLayout>
         <div className="profile-loading">Loading profile…</div>
-      </PageLayout>
-    );
-  }
-
-  if (!user || !user.isAuthenticated) {
-    return (
-      <PageLayout>
-        <div className="profile-gate">
-          <div className="profile-gate-icon">🔒</div>
-          <h2 className="profile-gate-title">Sign in to view your profile</h2>
-          <p className="profile-gate-sub">
-            Use Google or create an account to access your profile settings.
-          </p>
-          <button className="profile-gate-btn" onClick={() => { window.location.href = "/auth/google"; }}>
-            Continue with Google
-          </button>
-          <Link to="/" className="profile-gate-link">← Back to Terminal</Link>
-        </div>
       </PageLayout>
     );
   }
@@ -535,6 +550,14 @@ export default function ProfilePage() {
                     </span>
                   </div>
 
+                  {/* Next billing date */}
+                  {tier !== "free" && nextBillingDate && (
+                    <div className="profile-billing-row">
+                      <span className="profile-billing-label">Next billing date</span>
+                      <span className="profile-billing-date">{nextBillingDate}</span>
+                    </div>
+                  )}
+
                   {tier === "free" && (
                     <Link to="/pricing" className="profile-btn-upgrade">
                       ⚡ Upgrade to PRO — $19/mo
@@ -546,14 +569,23 @@ export default function ProfilePage() {
                     </Link>
                   )}
                   {tier !== "free" && (
-                    <button
-                      className="profile-btn-secondary"
-                      onClick={handlePortal}
-                      disabled={portalLoading}
-                      style={{ marginTop: 10 }}
-                    >
-                      {portalLoading ? "Opening portal…" : "⚙ Manage Billing & Invoices"}
-                    </button>
+                    <>
+                      <button
+                        className="profile-btn-secondary"
+                        onClick={handlePortal}
+                        disabled={portalLoading}
+                        style={{ marginTop: 10, marginBottom: 8, display: "block", width: "100%" }}
+                      >
+                        {portalLoading ? "Opening portal…" : "⚙ Manage Billing & Invoices"}
+                      </button>
+                      <button
+                        className="profile-btn-cancel"
+                        onClick={handleCancelPlan}
+                        disabled={cancelLoading}
+                      >
+                        {cancelLoading ? "Opening portal…" : "✕ Cancel Plan"}
+                      </button>
+                    </>
                   )}
                 </div>
 

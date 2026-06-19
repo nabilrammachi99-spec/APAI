@@ -3004,6 +3004,27 @@ html, body, #root {
 .profile-reward-icon { font-size: 24px; margin-bottom: 8px; }
 .profile-reward-desc { font-size: 10px; color: #64748b; line-height: 1.6; margin-top: 4px; }
 
+/* Billing row */
+.profile-billing-row {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 10px 0; margin-bottom: 10px;
+  border-bottom: 1px solid #111120;
+}
+.profile-billing-label { font-size: 10px; color: #64748b; }
+.profile-billing-date  { font-size: 11px; color: #e2e8f0; font-weight: 700; }
+
+/* Cancel plan button */
+.profile-btn-cancel {
+  width: 100%; padding: 9px 18px;
+  background: transparent; border: 1px solid #ef444430;
+  border-radius: 8px; color: #ef444490;
+  font-size: 10px; font-weight: 600;
+  cursor: pointer; font-family: inherit;
+  transition: all 0.15s;
+}
+.profile-btn-cancel:hover:not(:disabled) { border-color: #ef4444; color: #ef4444; background: #ef444408; }
+.profile-btn-cancel:disabled { opacity: 0.5; cursor: not-allowed; }
+
 /* Toast */
 .profile-toast {
   position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
