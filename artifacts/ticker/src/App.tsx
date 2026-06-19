@@ -159,11 +159,22 @@ export default function App() {
   // ── Server session sync ─────────────────────────────────────────────────
   const { user: sessionUser, loading: sessionLoading, signOut: serverSignOut } = useSession();
 
-  // Sync server session → local user state and auto-enter the terminal
+  // Sync server session → local user state; server is authoritative over localStorage
   useEffect(() => {
-    if (!sessionLoading && sessionUser) {
+    if (sessionLoading) return;
+    if (sessionUser) {
+      // Valid server session — use it
       setUser(sessionUser);
       setEntered(true);
+    } else {
+      // Server session resolved as unauthenticated — clear any stale non-guest local user
+      const stored = getStoredUser();
+      if (stored && stored.provider !== "guest") {
+        localStorage.removeItem("tradeai_user");
+        localStorage.removeItem("apai_entered");
+        setUser(null);
+        setEntered(false);
+      }
     }
   }, [sessionUser, sessionLoading]);
 

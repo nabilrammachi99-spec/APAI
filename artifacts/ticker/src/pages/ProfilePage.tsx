@@ -177,19 +177,24 @@ export default function ProfilePage() {
     }
   };
 
-  // ── Subscription ──────────────────────────────────────────────────────
-  const tier = getUserTier();
+  // ── Subscription — server is authoritative ────────────────────────────
+  const localTier = getUserTier(); // fallback for non-subscription sections
+  const [apiTier, setApiTier] = useState<Tier>(localTier);
+  const [nextBillingDate, setNextBillingDate] = useState<string | null>(null);
+  const [subLoaded, setSubLoaded] = useState(false);
   const [portalLoading, setPortalLoading] = useState(false);
   const [cancelLoading, setCancelLoading] = useState(false);
-  const [nextBillingDate, setNextBillingDate] = useState<string | null>(null);
 
   useEffect(() => {
     if (section !== "subscription") return;
     const email = user?.email;
-    if (!email || tier === "free") return;
+    if (!email) return;
+    // Always fetch from API — not guarded by localStorage tier
     fetch(`/api/stripe/subscription?email=${encodeURIComponent(email)}`, { credentials: "include" })
       .then(r => r.json() as Promise<{ status?: string; tier?: string; currentPeriodEnd?: number }>)
       .then(d => {
+        const fetchedTier = (d.tier as Tier | undefined) ?? "free";
+        setApiTier(fetchedTier);
         if (d.currentPeriodEnd) {
           setNextBillingDate(
             new Date(d.currentPeriodEnd * 1000).toLocaleDateString("en-US", {
@@ -197,9 +202,10 @@ export default function ProfilePage() {
             })
           );
         }
+        setSubLoaded(true);
       })
-      .catch(() => {});
-  }, [section, user?.email, tier]);
+      .catch(() => { setSubLoaded(true); });
+  }, [section, user?.email]);
 
   const handlePortal = async () => {
     if (!user?.email) return;
@@ -297,9 +303,9 @@ export default function ProfilePage() {
             <div className="profile-hero-meta">
               <span
                 className="profile-plan-badge"
-                style={{ background: TIER_COLORS[tier] + "22", color: TIER_COLORS[tier] }}
+                style={{ background: TIER_COLORS[localTier] + "22", color: TIER_COLORS[localTier] }}
               >
-                {TIER_LABELS[tier]}
+                {TIER_LABELS[localTier]}
               </span>
               {user.createdAt && (
                 <span className="profile-hero-since">
@@ -537,38 +543,41 @@ export default function ProfilePage() {
                 <p className="profile-section-sub">Manage your plan and payment details.</p>
 
                 <div className="profile-card">
-                  <div className="profile-card-title">Current Plan</div>
+                  <div className="profile-card-title">
+                    Current Plan
+                    {!subLoaded && <span style={{ color: "#475569", fontWeight: 400, marginLeft: 8 }}>Loading…</span>}
+                  </div>
                   <div className="profile-plan-row">
                     <span
                       className="profile-plan-badge"
-                      style={{ background: TIER_COLORS[tier] + "22", color: TIER_COLORS[tier], fontSize: 14 }}
+                      style={{ background: TIER_COLORS[apiTier] + "22", color: TIER_COLORS[apiTier], fontSize: 14 }}
                     >
-                      {TIER_LABELS[tier]}
+                      {TIER_LABELS[apiTier]}
                     </span>
                     <span className="profile-plan-price">
-                      {tier === "free" ? "$0 / forever" : tier === "pro" ? "$19 / month" : "$49 / month"}
+                      {apiTier === "free" ? "$0 / forever" : apiTier === "pro" ? "$19 / month" : "$49 / month"}
                     </span>
                   </div>
 
-                  {/* Next billing date */}
-                  {tier !== "free" && nextBillingDate && (
+                  {/* Next billing date — from Stripe API */}
+                  {apiTier !== "free" && nextBillingDate && (
                     <div className="profile-billing-row">
                       <span className="profile-billing-label">Next billing date</span>
                       <span className="profile-billing-date">{nextBillingDate}</span>
                     </div>
                   )}
 
-                  {tier === "free" && (
+                  {apiTier === "free" && subLoaded && (
                     <Link to="/pricing" className="profile-btn-upgrade">
                       ⚡ Upgrade to PRO — $19/mo
                     </Link>
                   )}
-                  {tier === "pro" && (
+                  {apiTier === "pro" && subLoaded && (
                     <Link to="/pricing" className="profile-btn-upgrade profile-btn-upgrade-premium">
                       ★ Upgrade to PREMIUM — $49/mo
                     </Link>
                   )}
-                  {tier !== "free" && (
+                  {apiTier !== "free" && subLoaded && (
                     <>
                       <button
                         className="profile-btn-secondary"
@@ -597,20 +606,20 @@ export default function ProfilePage() {
                       Real-time prices — 15 instruments
                     </div>
                     <div className="profile-feature">
-                      <span className="profile-feature-check" style={{ color: tier !== "free" ? "#22c55e" : "#334155" }}>
-                        {tier !== "free" ? "✓" : "🔒"}
+                      <span className="profile-feature-check" style={{ color: apiTier !== "free" ? "#22c55e" : "#334155" }}>
+                        {apiTier !== "free" ? "✓" : "🔒"}
                       </span>
                       All timeframes (1m–1W)
                     </div>
                     <div className="profile-feature">
-                      <span className="profile-feature-check" style={{ color: tier !== "free" ? "#22c55e" : "#334155" }}>
-                        {tier !== "free" ? "✓" : "🔒"}
+                      <span className="profile-feature-check" style={{ color: apiTier !== "free" ? "#22c55e" : "#334155" }}>
+                        {apiTier !== "free" ? "✓" : "🔒"}
                       </span>
                       Live signals (no delay)
                     </div>
                     <div className="profile-feature">
-                      <span className="profile-feature-check" style={{ color: tier === "premium" ? "#22c55e" : "#334155" }}>
-                        {tier === "premium" ? "✓" : "🔒"}
+                      <span className="profile-feature-check" style={{ color: apiTier === "premium" ? "#22c55e" : "#334155" }}>
+                        {apiTier === "premium" ? "✓" : "🔒"}
                       </span>
                       Deep AI multi-timeframe analysis
                     </div>
