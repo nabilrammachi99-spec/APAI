@@ -1,38 +1,12 @@
-import { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { UserProfile } from "./AuthModal";
 import type { Lang } from "./i18n";
 import LandingBg from "./LandingBg";
 
-declare global {
-  interface Window {
-    google?: {
-      accounts: { id: { initialize: (cfg: object) => void; prompt: () => void; renderButton: (el: HTMLElement, cfg: object) => void } };
-    };
-  }
-}
-
-function loadGSI() {
-  return new Promise<void>(resolve => {
-    if (window.google) { resolve(); return; }
-    const s = document.createElement("script");
-    s.src = "https://accounts.google.com/gsi/client";
-    s.async = true; s.onload = () => resolve();
-    document.head.appendChild(s);
-  });
-}
-
-const GOOGLE_CLIENT_ID =
-  (import.meta as { env?: Record<string, string> }).env?.VITE_GOOGLE_CLIENT_ID ?? "";
-
-function parseJwt(token: string) {
-  try { return JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))); }
-  catch { return null; }
-}
-function saveUser(u: UserProfile) {
-  localStorage.setItem("tradeai_user", JSON.stringify(u));
-}
-
-interface Props { lang: Lang; onEnter: (user: UserProfile | null) => void; }
+const TICKERS = [
+  "BTC/USD", "ETH/USD", "XAU/USD", "EUR/USD", "GBP/USD",
+  "AAPL", "TSLA", "NVDA", "SPY", "XAG/USD",
+];
 
 const L = {
   en: {
@@ -61,65 +35,42 @@ const L = {
   },
 };
 
-const TICKERS = [
-  "BTC/USD", "ETH/USD", "XAU/USD", "EUR/USD", "GBP/USD",
-  "AAPL", "TSLA", "NVDA", "SPY", "XAG/USD",
-];
+interface Props { lang: Lang; onEnter: (user: UserProfile | null) => void; }
 
 export default function LandingPage({ lang, onEnter }: Props) {
   const lbl = L[lang] ?? L.en;
   const isRtl = lang === "ar";
   const [tickPos, setTickPos] = useState(0);
+  const [authError, setAuthError] = useState(false);
+
+  // Detect ?auth=error from Google OAuth callback failure
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("auth") === "error") {
+      setAuthError(true);
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+  }, []);
 
   useEffect(() => {
     const id = window.setInterval(() => setTickPos(p => p - 1), 40);
     return () => window.clearInterval(id);
   }, []);
 
-  useEffect(() => {
-    if (!GOOGLE_CLIENT_ID) return;
-    loadGSI().then(() => {
-      window.google?.accounts.id.initialize({
-        client_id: GOOGLE_CLIENT_ID,
-        callback: (resp: { credential: string }) => {
-          const cred = parseJwt(resp.credential);
-          if (!cred) return;
-          const user: UserProfile = { name: cred.name, email: cred.email, picture: cred.picture, provider: "google" };
-          saveUser(user);
-          // Record registration on backend (so admin can see who signed in)
-          fetch("/api/auth/register", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ name: user.name, email: user.email, picture: user.picture, provider: "google" }),
-          }).catch(() => { /* silent */ });
-          onEnter(user);
-        },
-      });
-    });
-  }, [onEnter]);
-
   const handleGoogle = () => {
-    if (!GOOGLE_CLIENT_ID) {
-      onEnter(null);
-      return;
-    }
-    window.google?.accounts.id.prompt();
+    window.location.href = "/auth/google";
   };
 
   return (
     <div className="lp-root" dir={isRtl ? "rtl" : "ltr"}>
-      {/* Animated grid background */}
       <div className="lp-grid-bg" />
-
-      {/* Animated background layer: candles + particles + signals + neural net */}
       <LandingBg />
 
-      {/* Floating ticker strip */}
       <div className="lp-ticker-strip">
         <div className="lp-ticker-inner" style={{ transform: `translateX(${tickPos % 800}px)` }}>
-          {[...TICKERS, ...TICKERS, ...TICKERS].map((t, i) => (
+          {[...TICKERS, ...TICKERS, ...TICKERS].map((tick, i) => (
             <span key={i} className="lp-tick-item">
-              <span className="lp-tick-sym">{t}</span>
+              <span className="lp-tick-sym">{tick}</span>
               <span className="lp-tick-dot">•</span>
             </span>
           ))}
@@ -127,7 +78,6 @@ export default function LandingPage({ lang, onEnter }: Props) {
       </div>
 
       <div className="lp-center">
-        {/* Logo */}
         <div className="lp-logo-wrap">
           <div className="lp-logo-ring">
             <span className="lp-logo-hex">⬡</span>
@@ -138,11 +88,9 @@ export default function LandingPage({ lang, onEnter }: Props) {
           </div>
         </div>
 
-        {/* Headline */}
         <h1 className="lp-headline">{lbl.headline}</h1>
         <p className="lp-sub">{lbl.sub}</p>
 
-        {/* Stats */}
         <div className="lp-stats-row">
           <div className="lp-stat">
             <div className="lp-stat-num">15+</div>
@@ -150,7 +98,7 @@ export default function LandingPage({ lang, onEnter }: Props) {
           </div>
           <div className="lp-stat-divider" />
           <div className="lp-stat">
-            <div className="lp-stat-num">5</div>
+            <div className="lp-stat-num">10</div>
             <div className="lp-stat-lbl">{lbl.tfs}</div>
           </div>
           <div className="lp-stat-divider" />
@@ -160,8 +108,14 @@ export default function LandingPage({ lang, onEnter }: Props) {
           </div>
         </div>
 
-        {/* Buttons */}
+        {authError && (
+          <div className="lp-auth-error">
+            ⚠ Google sign-in failed. Please try again or continue as guest.
+          </div>
+        )}
+
         <div className="lp-actions">
+          {/* Server-side OAuth redirect — no GSI SDK needed */}
           <button className="lp-google-btn" onClick={handleGoogle}>
             <svg width="18" height="18" viewBox="0 0 48 48" style={{ flexShrink: 0 }}>
               <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>

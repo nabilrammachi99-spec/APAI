@@ -2,8 +2,9 @@ import { useEffect, useRef, useState, useCallback } from "react";
 import CandleChart, { type ChartType } from "./CandleChart";
 import AiChat from "./AiChat";
 import SignalsPage from "./SignalsPage";
-import AuthModal, { getStoredUser, clearUser } from "./AuthModal";
+import AuthModal, { getStoredUser } from "./AuthModal";
 import type { UserProfile } from "./AuthModal";
+import { useSession } from "./context/SessionContext";
 import TickerBar from "./TickerBar";
 import DeepAnalysis from "./DeepAnalysis";
 import LandingPage from "./LandingPage";
@@ -152,6 +153,31 @@ export default function App() {
   const [showAuth,     setShowAuth]     = useState(false);
   const [showLangMenu, setShowLangMenu] = useState(false);
   const [signalCount,  setSignalCount]  = useState(0);
+  const [showUserDrop, setShowUserDrop] = useState(false);
+  const userDropRef = useRef<HTMLDivElement>(null);
+
+  // ── Server session sync ─────────────────────────────────────────────────
+  const { user: sessionUser, loading: sessionLoading, signOut: serverSignOut } = useSession();
+
+  // Sync server session → local user state and auto-enter the terminal
+  useEffect(() => {
+    if (!sessionLoading && sessionUser) {
+      setUser(sessionUser);
+      setEntered(true);
+    }
+  }, [sessionUser, sessionLoading]);
+
+  // Close user dropdown on outside click
+  useEffect(() => {
+    if (!showUserDrop) return;
+    const handler = (e: MouseEvent) => {
+      if (userDropRef.current && !userDropRef.current.contains(e.target as Node)) {
+        setShowUserDrop(false);
+      }
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [showUserDrop]);
 
   const changeLang = (l: Lang) => {
     setLang(l);
@@ -165,10 +191,9 @@ export default function App() {
     setEntered(true);
   };
 
-  const handleSignOut = () => {
-    clearUser();
+  const handleSignOut = async () => {
+    await serverSignOut();
     setUser(null);
-    localStorage.removeItem("apai_entered");
     setEntered(false);
   };
 
@@ -889,10 +914,34 @@ export default function App() {
           </div>
 
           {user ? (
-            <div className="auth-profile-btn" title={user.email}>
-              <img src={user.picture} alt={user.name} className="auth-avatar" />
-              {!isMobile && <span className="auth-name">{user.name.split(" ")[0]}</span>}
-              <button className="auth-signout" onClick={handleSignOut} title={t(lang, "signOut")}>✕</button>
+            <div className="user-nav-wrap" ref={userDropRef}>
+              <button className="user-nav-btn" onClick={() => setShowUserDrop(v => !v)}>
+                {user.picture
+                  ? <img src={user.picture} alt={user.name} className="user-nav-img" />
+                  : <span className="user-nav-initials">
+                      {user.name.split(" ").map((w: string) => w[0]).join("").slice(0, 2).toUpperCase()}
+                    </span>
+                }
+                {!isMobile && <span className="user-nav-name">{user.name.split(" ")[0]}</span>}
+                {!isMobile && <span className="user-nav-caret">{showUserDrop ? "▴" : "▾"}</span>}
+              </button>
+              {showUserDrop && (
+                <div className="user-drop-menu">
+                  <Link to="/profile" className="user-drop-item" onClick={() => setShowUserDrop(false)}>
+                    <span className="user-drop-item-icon">👤</span> Profile
+                  </Link>
+                  <Link to="/dashboard" className="user-drop-item" onClick={() => setShowUserDrop(false)}>
+                    <span className="user-drop-item-icon">📊</span> Dashboard
+                  </Link>
+                  <div className="user-drop-divider" />
+                  <button
+                    className="user-drop-item user-drop-signout"
+                    onClick={() => { void handleSignOut(); setShowUserDrop(false); }}
+                  >
+                    <span className="user-drop-item-icon">→</span> Sign Out
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
             <button className="auth-signin-btn" onClick={() => setShowAuth(true)}>

@@ -5,6 +5,7 @@ const NAV_LINKS = [
   { href: "/about", label: "About" },
   { href: "/pricing", label: "Pricing" },
   { href: "/dashboard", label: "Dashboard" },
+  { href: "/profile", label: "Profile" },
   { href: "/legal", label: "Legal" },
 ];
 
