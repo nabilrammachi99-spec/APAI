@@ -17,6 +17,30 @@ if (!sessionSecret && process.env.NODE_ENV === "production") {
   throw new Error("SESSION_SECRET environment variable must be set in production");
 }
 
+// ── CORS allowlist ────────────────────────────────────────────────────────────
+// Build from REPLIT_DOMAINS (comma-separated) + localhost for dev.
+// credentials:true requires an explicit origin list — never use origin:true here,
+// as that reflects arbitrary origins and exposes authenticated session data.
+const allowedOrigins = new Set<string>([
+  "http://localhost:3000",
+  "http://localhost:5173",
+  "http://localhost:80",
+]);
+const rawDomains = process.env.REPLIT_DOMAINS ?? "";
+for (const d of rawDomains.split(",").map((s) => s.trim()).filter(Boolean)) {
+  allowedOrigins.add(`https://${d}`);
+}
+
+const corsOptions: cors.CorsOptions = {
+  origin(origin, callback) {
+    // Same-origin requests (e.g. curl, server-to-server) have no Origin header
+    if (!origin) return callback(null, true);
+    if (allowedOrigins.has(origin)) return callback(null, true);
+    callback(new Error(`CORS: origin '${origin}' not allowed`));
+  },
+  credentials: true,
+};
+
 const app: Express = express();
 
 // Trust Replit's reverse proxy so secure cookies and X-Forwarded-* headers work
@@ -57,7 +81,7 @@ app.use(
   })
 );
 
-app.use(cors({ origin: true, credentials: true }));
+app.use(cors(corsOptions));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
