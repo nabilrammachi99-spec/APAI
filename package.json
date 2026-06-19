@@ -10,10 +10,12 @@
   },
   "private": true,
   "devDependencies": {
+    "@types/passport-google-oauth20": "^2.0.17",
     "prettier": "^3.8.3",
     "typescript": "~5.9.3"
   },
   "dependencies": {
+    "passport-google-oauth20": "^2.0.0",
     "stripe": "^22.2.1",
     "stripe-replit-sync": "^1.0.0"
   }

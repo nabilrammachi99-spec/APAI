@@ -157,6 +157,9 @@ importers:
 
   .:
     dependencies:
+      passport-google-oauth20:
+        specifier: ^2.0.0
+        version: 2.0.0
       stripe:
         specifier: ^22.2.1
         version: 22.2.1(@types/node@25.6.2)
@@ -164,6 +167,9 @@ importers:
         specifier: ^1.0.0
         version: 1.0.0(stripe@22.2.1(@types/node@25.6.2))
     devDependencies:
+      '@types/passport-google-oauth20':
+        specifier: ^2.0.17
+        version: 2.0.17
       prettier:
         specifier: ^3.8.3
         version: 3.8.3
