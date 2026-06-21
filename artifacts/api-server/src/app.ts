@@ -14,7 +14,9 @@ const PgStore = connectPgSimple(session);
 // ── Session secret validation ─────────────────────────────────────────────────
 const sessionSecret = process.env.SESSION_SECRET;
 if (!sessionSecret && process.env.NODE_ENV === "production") {
-  throw new Error("SESSION_SECRET environment variable must be set in production");
+  throw new Error(
+    "SESSION_SECRET environment variable must be set in production",
+  );
 }
 
 // ── CORS allowlist ────────────────────────────────────────────────────────────
@@ -27,7 +29,10 @@ const allowedOrigins = new Set<string>([
   "http://localhost:80",
 ]);
 const rawDomains = process.env.REPLIT_DOMAINS ?? "";
-for (const d of rawDomains.split(",").map((s) => s.trim()).filter(Boolean)) {
+for (const d of rawDomains
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean)) {
   allowedOrigins.add(`https://${d}`);
 }
 
@@ -58,7 +63,9 @@ app.post(
     try {
       const sig = Array.isArray(signature) ? signature[0] : signature;
       if (!Buffer.isBuffer(req.body)) {
-        logger.error("Stripe webhook: req.body is not a Buffer — express.json() ran first");
+        logger.error(
+          "Stripe webhook: req.body is not a Buffer — express.json() ran first",
+        );
         return res.status(500).json({ error: "Webhook processing error" });
       }
       await WebhookHandlers.processWebhook(req.body as Buffer, sig);
@@ -67,7 +74,7 @@ app.post(
       logger.error({ err }, "Stripe webhook error");
       return res.status(400).json({ error: "Webhook processing error" });
     }
-  }
+  },
 );
 
 // ── Standard middleware ───────────────────────────────────────────────────────
@@ -75,10 +82,14 @@ app.use(
   pinoHttp({
     logger,
     serializers: {
-      req(req) { return { id: req.id, method: req.method, url: req.url?.split("?")[0] }; },
-      res(res) { return { statusCode: res.statusCode }; },
+      req(req) {
+        return { id: req.id, method: req.method, url: req.url?.split("?")[0] };
+      },
+      res(res) {
+        return { statusCode: res.statusCode };
+      },
     },
-  })
+  }),
 );
 
 app.use(cors(corsOptions));
@@ -105,7 +116,7 @@ app.use(
       maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
     },
     name: "apai.sid",
-  })
+  }),
 );
 
 // ── Passport (must come after session) ───────────────────────────────────────
@@ -115,7 +126,10 @@ app.use(passport.session());
 // ── Google OAuth routes — top-level, NOT under /api ──────────────────────────
 // These live at /auth/google and /auth/google/callback so they match
 // the Google Console redirect URI and the artifact.toml path "/auth".
-app.get("/auth/google", passport.authenticate("google", { scope: ["profile", "email"] }));
+app.get(
+  "/auth/google",
+  passport.authenticate("google", { scope: ["profile", "email"] }),
+);
 
 app.get(
   "/auth/google/callback",
@@ -123,10 +137,24 @@ app.get(
   (_req, res) => {
     // Successful auth — redirect user to the frontend root
     res.redirect("/");
-  }
+  },
 );
 
 // ── API routes ────────────────────────────────────────────────────────────────
 app.use("/api", router);
+import path from "path";
+import { fileURLToPath } from "url";
 
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const frontendDist = process.env.FRONTEND_DIST_PATH
+  ? path.resolve(__dirname, process.env.FRONTEND_DIST_PATH)
+  : path.resolve(__dirname, "../../ticker/dist");
+
+app.use(express.static(frontendDist));
+
+app.get("*", (_req, res) => {
+  res.sendFile(path.join(frontendDist, "index.html"));
+});
 export default app;

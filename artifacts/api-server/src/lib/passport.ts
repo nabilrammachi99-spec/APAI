@@ -19,7 +19,7 @@ passport.deserializeUser(async (id: string, done) => {
 });
 
 const callbackURL =
-  "https://95f17e76-08c8-4d7e-a7cc-7486d6b50a74-00-2251kb8sttxjj.spock.replit.dev/auth/google/callback";
+  "https://zip-repl--nabilrammachi99.replit.app/auth/google/callback";
 
 if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
   logger.warn("GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET not set");
