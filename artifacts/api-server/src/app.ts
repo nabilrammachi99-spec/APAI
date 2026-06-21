@@ -150,7 +150,8 @@ const __dirname = path.dirname(__filename);
 
 const frontendDist = process.env.FRONTEND_DIST_PATH
   ? path.resolve(__dirname, process.env.FRONTEND_DIST_PATH)
-  : path.resolve(__dirname, "../../ticker/dist");
+  : path.resolve(__dirname, "../ticker/dist");
+
 
 app.use(express.static(frontendDist));
 
