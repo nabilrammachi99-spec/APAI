@@ -154,7 +154,6 @@ const frontendDist = process.env.FRONTEND_DIST_PATH
 
 app.use(express.static(frontendDist));
 
-app.get("/{*path}", (_req, res) => {
+app.use((_req, res) => {
   res.sendFile(path.join(frontendDist, "index.html"));
 });
-export default app;
